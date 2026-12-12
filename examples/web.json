@@ -1,0 +1,14 @@
+{
+    "schema_version": 1,
+    "inputs": {
+        "image": "image.fits"
+    },
+    "outputs": {
+        "image": "output/solved.fits"
+    },
+    "parameters": {
+        "backend": "web",
+        "server_url": "https://nova.astrometry.net",
+        "timeout": 600
+    }
+}

@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nyx-pf-astrometry"
+version = "1.0.0"
+description = "Astrometry.net plate solving for Nyx Pipeline"
+readme = "README.md"
+requires-python = ">=3.12"
+license = {text = "MIT"}
+authors = [{name = "Jérôme Odier"}]
+dependencies = [
+    "nyx-pipeline-pf==0.1.1",
+    "astropy>=6.1,<8",
+    "numpy>=1.26,<3",
+    "requests>=2.32,<3",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
+[tool.setuptools]
+packages = ["pf_astrometry"]
+
+[project.scripts]
+nyx-pf-astrometry = "pf_astrometry.function:main"
