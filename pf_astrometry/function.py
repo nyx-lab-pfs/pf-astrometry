@@ -35,12 +35,6 @@ class Astrometry(pf.ProcessingFunction):
                 description = 'Two-dimensional FITS image in the primary HDU.',
                 extensions = ['.fits', '.fit', '.fts']
             ),
-            'api_key_file': pf.Slot(
-                label = 'API key file',
-                description = 'Optional protected text file containing the Nova API key (web mode only).',
-                extensions = ['.txt'],
-                required = False
-            ),
             'index_directory': pf.Slot(
                 type = 'directory',
                 label = 'Index directory',
@@ -135,7 +129,7 @@ class Astrometry(pf.ProcessingFunction):
         Parameters
         ----------
         context : pf.Context
-            Validated task configuration, paths, logger and progress reporting.
+            Validated task configuration, paths, environment, logger and progress reporting.
 
         Raises
         ------
@@ -176,17 +170,10 @@ class Astrometry(pf.ProcessingFunction):
 
             else:
 
-                key_file = context.inputs['api_key_file']
-                if key_file is not None:
-
-                    api_key = key_file.read_text(encoding = 'utf-8').strip()
-
-                else:
-
-                    api_key = os.getenv('ASTROMETRY_API_KEY', '').strip()
+                api_key = context.environment.get('ASTROMETRY_API_KEY', '').strip()
 
                 if not api_key:
-                    raise ValueError('Missing Nova API key: bind api_key_file or set ASTROMETRY_API_KEY')
+                    raise ValueError('Missing ASTROMETRY_API_KEY environment variable')
 
                 web.solve(source, result, api_key, parameters, context)
 

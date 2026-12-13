@@ -11,7 +11,7 @@ requires-python = ">=3.12"
 license = {text = "MIT"}
 authors = [{name = "Jérôme Odier"}]
 dependencies = [
-    "nyx-pipeline-pf==0.1.1",
+    "nyx-pipeline-pf==0.1.3",
     "astropy>=6.1,<8",
     "numpy>=1.26,<3",
     "requests>=2.32,<3",

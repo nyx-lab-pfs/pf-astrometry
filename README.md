@@ -22,8 +22,11 @@ of confidentiality or deletion; use the local backend for sensitive images.
 ## Nyx Pipeline installation
 
 This repository follows the repository manifest and executable PF contract of
-Nyx Pipeline **0.2.7**, using the public **nyx-pipeline-pf 0.1.1** SDK. Python 3.12
-or later is required.
+Nyx Pipeline **0.2.11**, using the public **nyx-pipeline-pf 0.1.3** SDK with the Context environment extension. The original 0.2.11 release
+ships SDK 0.1.2 and must receive the accompanying Context patch before this PF
+can be installed. Install the patched SDK in the server and configure `sdk_path`
+to point to its source or publish the SDK package to the configured index.
+Python 3.12 or later is required.
 
 1. Publish the contents of this repository to GitHub and create a `v1.0.0` tag.
 2. Register the Git repository in Nyx Pipeline using its HTTPS URL and tag
@@ -37,22 +40,44 @@ is supplied dynamically through `--describe` rather than duplicated in JSON.
 
 ### Server sandbox and credentials
 
-Nyx Pipeline 0.2.7 declares network access statically per PF. Because this PF
+Nyx Pipeline 0.2.11 declares network access statically per PF. Because this PF
 supports both backends, its descriptor contains `network: true`. On that server
 version, `allow_network: true` must be authorized in the server configuration
 for **both** modes; local mode itself performs no HTTP requests. Do not enable
 network access globally unless allowed by the administrator. A future server
 with per-run network permissions could distinguish the two modes.
 
-For standalone web execution, use the `ASTROMETRY_API_KEY` environment variable
-or the optional `api_key_file` input. The production Nyx bubblewrap sandbox
-clears custom environment variables, so the file input is necessary in that
-version. Bind a protected text file containing only the key. It is an ordinary
-Nyx input dataset, **not a dedicated secret store**: its contents may be visible
-to users with dataset access, so use it only in a trusted, access-restricted
-installation. Never put the key into graph parameters, a Git repository, or
-logs. Do not bind a key file when it is not needed. Only send credentials and
-images to trusted endpoints. Prefer HTTPS (HTTP is allowed for local services).
+Web mode reads the API key exclusively from the `ASTROMETRY_API_KEY`
+environment variable. Local mode does not require a key. The key is neither
+an input slot nor a PF parameter.
+
+In Nyx Lab, open the workflow **Settings** and add an entry in
+**Environment variables** with name `ASTROMETRY_API_KEY` and the Nova API key
+as its value. Save and Publish the workflow. All PFs inherit the workflow
+variables; a node can override a value if needed. No secret file, input slot,
+or server-side shell configuration is required.
+
+The corresponding workflow-level graph fragment is:
+
+```json
+{
+    "environment": {
+        "ASTROMETRY_API_KEY": {"value": "your-nova-api-key"}
+    }
+}
+```
+
+Nyx Pipeline injects these bindings into the child process environment, including
+when sandboxed. The PF reads the value via `context.environment.get('ASTROMETRY_API_KEY')`.
+SDK 0.1.3 exposes a read-only snapshot of the effective process environment.
+Values are masked in
+the editor but are not encrypted by Nyx Pipeline 0.2.11: MQTT, SQLite, run
+manifests and full workflow exports may contain the plaintext key. Protect the
+broker and server storage and do not share unredacted exports.
+
+For standalone execution only, export the variable in the shell as shown below.
+Only send credentials and images to trusted endpoints. Prefer HTTPS (HTTP is
+allowed for local services).
 
 The local backend creates its own minimal solver configuration in the workdir.
 The system index location is `/usr/share/astrometry`, which is available under
@@ -66,7 +91,6 @@ solver must be installed on the actual worker host, not the client workstation.
 | Slot | Direction | Type | Required |
 | --- | --- | --- | --- |
 | `image` | Input | `.fits`, `.fit`, `.fts` | Yes |
-| `api_key_file` | Input | `.txt` | No; web only |
 | `index_directory` | Input | Directory | No; local only |
 | `image` | Output | `.fits` | Yes |
 
@@ -173,7 +197,7 @@ mocked Nova requests. FITS/WCS tests use synthetic images; they do not prove tha
 a real star field is solved successfully. Neither a Nova API key nor local
 astrometric index files are needed for these tests. A GitHub Actions workflow is
 provided. If the SDK is not available on the configured package index, set the
-repository variable `NYX_SDK_SOURCE` to an installable SDK 0.1.1 package URL
+repository variable `NYX_SDK_SOURCE` to an installable SDK 0.1.3 package URL
 (or a `git+https` source URL including the SDK subdirectory and pinned revision).
 
 ## GitHub publishing

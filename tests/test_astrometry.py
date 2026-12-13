@@ -2,6 +2,7 @@
 ########################################################################################################################
 
 import json
+import logging
 import pathlib
 import subprocess
 import sys
@@ -11,6 +12,8 @@ import unittest.mock as mock
 import pytest
 
 ########################################################################################################################
+
+import nyx_pipeline_pf as pf
 
 import pf_astrometry.function as function
 import pf_astrometry.local as local
@@ -31,6 +34,7 @@ def test_descriptor():
     assert descriptor['parameters']['backend']['choices'] == ['local', 'web']
     assert descriptor['outputs']['image']['extensions'] == ['.fits']
     assert descriptor['network'] is True
+    assert set(descriptor['inputs']) == {'image', 'index_directory'}
 
 ########################################################################################################################
 
@@ -88,6 +92,72 @@ def test_local_command(tmp_path, monkeypatch):
         result.touch()
 
         local.solve(source, result, tmp_path, indexes, parameters, mock.Mock())
+
+########################################################################################################################
+
+@pytest.mark.parametrize('backend, key', [('web', 'test-key'), ('web', None), ('web', '  '), ('local', None)])
+def test_environment_key(tmp_path, monkeypatch, backend, key):
+    """Use only the environment for web credentials and require none locally."""
+
+    monkeypatch.delenv('ASTROMETRY_API_KEY', raising = False)
+
+    if key is not None:
+        monkeypatch.setenv('ASTROMETRY_API_KEY', key)
+
+    source = tmp_path / 'input.fits'
+    output = tmp_path / 'output.fits'
+    source.touch()
+
+    context = pf.Context(
+        config = {
+            'schema_version': 1,
+            'inputs': {'image': str(source)},
+            'outputs': {'image': str(output)},
+            'parameters': {'backend': backend}
+        },
+        descriptor = function.Astrometry.DESCRIPTOR,
+        workdir = tmp_path,
+        logger = logging.getLogger(__name__),
+        threads = 1
+    )
+
+    assert context.environment.get('ASTROMETRY_API_KEY') == key
+
+    with pytest.raises(TypeError):
+        context.environment['ASTROMETRY_API_KEY'] = 'another-key'
+
+    # The PF must use the context snapshot, not read the process environment again.
+
+    monkeypatch.setenv('ASTROMETRY_API_KEY', 'unexpected-key')
+
+    with mock.patch.object(fits, 'check_image'), mock.patch.object(fits, 'check_solution'), \
+         mock.patch.object(web, 'solve') as web_solve, mock.patch.object(local, 'solve') as local_solve:
+
+        if backend == 'web' and (key is None or not key.strip()):
+
+            with pytest.raises(ValueError, match = 'Missing ASTROMETRY_API_KEY'):
+                function.Astrometry().process(context)
+
+            web_solve.assert_not_called()
+            local_solve.assert_not_called()
+            assert not output.exists()
+
+        else:
+
+            solver = web_solve if backend == 'web' else local_solve
+            solver.side_effect = lambda source, result, *args: result.write_bytes(b'FITS')
+
+            function.Astrometry().process(context)
+
+            assert output.read_bytes() == b'FITS'
+
+            if backend == 'web':
+                assert web_solve.call_args.args[2] == key
+                local_solve.assert_not_called()
+
+            else:
+                local_solve.assert_called_once()
+                web_solve.assert_not_called()
 
 ########################################################################################################################
 
