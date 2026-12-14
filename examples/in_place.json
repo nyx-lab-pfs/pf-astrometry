@@ -1,0 +1,13 @@
+{
+    "schema_version": 1,
+    "inputs": {
+        "image": "image.fits"
+    },
+    "outputs": {
+        "image": "image.fits"
+    },
+    "parameters": {
+        "backend": "local",
+        "in_place": true
+    }
+}

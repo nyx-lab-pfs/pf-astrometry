@@ -12,7 +12,7 @@ import nyx_pipeline_pf as pf
 ########################################################################################################################
 
 def solve(source: pathlib.Path, result: pathlib.Path, workdir: pathlib.Path,
-          indexes: pathlib.Path | None, parameters: dict, context: pf.Context) -> None:
+          parameters: dict, context: pf.Context) -> None:
     """Run the local Astrometry.net executable against installed indexes.
 
     Parameters
@@ -21,8 +21,6 @@ def solve(source: pathlib.Path, result: pathlib.Path, workdir: pathlib.Path,
         Input image and private destination for the solved FITS image.
     workdir : pathlib.Path
         Private directory for intermediate files and solver configuration.
-    indexes : pathlib.Path or None
-        Optional input index directory; otherwise use the system index directory.
     parameters : dict
         Effective solving hints and timeout.
     context : pf.Context
@@ -43,19 +41,21 @@ def solve(source: pathlib.Path, result: pathlib.Path, workdir: pathlib.Path,
     if executable is None:
         raise RuntimeError('solve-field is not installed or not available in PATH')
 
-    indexes = indexes.resolve() if indexes is not None else pathlib.Path('/usr/share/astrometry')
+    index_directory = parameters['index_directory'].strip()
+    config = pathlib.Path('/etc/astrometry.cfg')
 
-    if not indexes.is_dir() or not any(indexes.glob('index-*.fits')):
-        raise RuntimeError('No Astrometry.net indexes found; install indexes or bind index_directory')
+    if index_directory or not config.is_file():
 
-    # Use a private config because /etc/astrometry.cfg is not mounted by Nyx bubblewrap.
-    # Astrometry.net's config uses unquoted paths; reject line breaks explicitly.
+        indexes = pathlib.Path(index_directory or '/usr/share/astrometry').resolve()
 
-    if any(character in str(indexes) for character in ('\n', '\r')):
-        raise ValueError('Invalid index directory name')
+        if not indexes.is_dir() or not any(indexes.glob('index-*.fits')):
+            raise RuntimeError('No Astrometry.net indexes found; install indexes or set index_directory')
 
-    config = workdir / 'astrometry.cfg'
-    config.write_text(f'add_path {indexes}\nautoindex\ncpulimit {parameters["timeout"]}\n', encoding = 'utf-8')
+        if any(character in str(indexes) for character in ('\n', '\r')):
+            raise ValueError('Invalid index directory name')
+
+        config = workdir / 'astrometry.cfg'
+        config.write_text(f'add_path {indexes}\nautoindex\ncpulimit {parameters["timeout"]}\n', encoding = 'utf-8')
 
     image = workdir / 'image.fits'
     marker = workdir / 'solved.flag'

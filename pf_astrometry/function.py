@@ -22,7 +22,7 @@ class Astrometry(pf.ProcessingFunction):
     DESCRIPTOR = pf.Descriptor(
         id = 'astrometry',
         name = 'Astrometry.net',
-        version = '1.0.0',
+        version = '1.1.0',
         category = 'Astrometry',
         description = 'Determine the celestial WCS of a FITS image using Astrometry.net.',
         keywords = ['astrometry', 'plate solving', 'FITS', 'WCS'],
@@ -31,25 +31,33 @@ class Astrometry(pf.ProcessingFunction):
         resources = pf.Resources(threads = 1, mem_mb = 2048),
         inputs = {
             'image': pf.Slot(
+                type = 'file',
                 label = 'Input image',
                 description = 'Two-dimensional FITS image in the primary HDU.',
                 extensions = ['.fits', '.fit', '.fts']
-            ),
-            'index_directory': pf.Slot(
-                type = 'directory',
-                label = 'Index directory',
-                description = 'Optional directory of Astrometry.net index FITS files (local mode only).',
-                required = False
             )
         },
         outputs = {
             'image': pf.Slot(
+                type = 'file',
                 label = 'Solved image',
                 description = 'FITS image with a validated celestial WCS.',
-                extensions = ['.fits']
+                extensions = ['.fits', '.fit', '.fts']
             )
         },
         parameters = {
+            'in_place': pf.Parameter(
+                type = 'bool',
+                label = 'In place',
+                description = 'Replace the original FITS after validation (standalone only).',
+                default = False
+            ),
+            'index_directory': pf.Parameter(
+                type = 'string',
+                label = 'Index directory',
+                description = 'Local index directory; leave empty to use the system configuration.',
+                default = ''
+            ),
             'backend': pf.Parameter(
                 type = 'enum',
                 label = 'Backend',
@@ -147,8 +155,18 @@ class Astrometry(pf.ProcessingFunction):
         output = context.outputs['image'].resolve()
         parameters = context.parameters
 
-        if source == output:
-            raise ValueError('Input and output paths must be different')
+        if parameters['in_place']:
+
+            if context.config.get('run_id') is not None or context.config.get('task_id') is not None:
+                raise ValueError('In-place astrometry is not supported in managed Nyx runs: inputs are immutable')
+
+            if source != output:
+                raise ValueError('In-place astrometry requires the input and output to be the same file')
+
+        else:
+
+            if source == output or (output.exists() and source.samefile(output)):
+                raise ValueError('Copy mode requires different input and output files')
 
         _check_parameters(parameters)
         fits.check_image(source)
@@ -166,7 +184,7 @@ class Astrometry(pf.ProcessingFunction):
 
             if parameters['backend'] == 'local':
 
-                local.solve(source, result, workdir, context.inputs['index_directory'], parameters, context)
+                local.solve(source, result, workdir, parameters, context)
 
             else:
 
@@ -192,6 +210,8 @@ class Astrometry(pf.ProcessingFunction):
             try:
 
                 shutil.copyfile(result, temporary)
+                shutil.copymode(source, temporary)
+
                 os.replace(temporary, output)
 
             finally:

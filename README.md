@@ -1,8 +1,9 @@
 # Nyx PF — Astrometry.net
 
 An executable Processing Function (PF) for [Nyx Pipeline](https://nyxlib.org/).
-It plate-solves one astronomical FITS image and produces a new FITS image with
-its celestial World Coordinate System (WCS). Pixel values are checked against
+It plate-solves one astronomical FITS image and writes its celestial World
+Coordinate System (WCS) to a new FITS file, or replaces the input in standalone
+in-place mode. Pixel values are checked against
 the input before the result is published. There is no resampling or photometric
 calibration.
 
@@ -22,13 +23,12 @@ of confidentiality or deletion; use the local backend for sensitive images.
 ## Nyx Pipeline installation
 
 This repository follows the repository manifest and executable PF contract of
-Nyx Pipeline **0.2.11**, using the public **nyx-pipeline-pf 0.1.3** SDK with the Context environment extension. The original 0.2.11 release
-ships SDK 0.1.2 and must receive the accompanying Context patch before this PF
-can be installed. Install the patched SDK in the server and configure `sdk_path`
-to point to its source or publish the SDK package to the configured index.
+Nyx Pipeline **0.2.51**, using the public **nyx-pipeline-pf 0.1.7** SDK.
+No SDK patch is required. If the SDK is installed from a local checkout, configure
+`sdk_path` to the matching SDK source as usual.
 Python 3.12 or later is required.
 
-1. Publish the contents of this repository to GitHub and create a `v1.0.0` tag.
+1. Publish the contents of this repository to GitHub and create a `v1.1.0` tag.
 2. Register the Git repository in Nyx Pipeline using its HTTPS URL and tag
    (or a pinned commit), then install the revision.
 3. Add the `Astrometry.net` PF to a graph, bind the input image, select a backend
@@ -40,7 +40,7 @@ is supplied dynamically through `--describe` rather than duplicated in JSON.
 
 ### Server sandbox and credentials
 
-Nyx Pipeline 0.2.11 declares network access statically per PF. Because this PF
+Nyx Pipeline 0.2.51 declares network access statically per PF. Because this PF
 supports both backends, its descriptor contains `network: true`. On that server
 version, `allow_network: true` must be authorized in the server configuration
 for **both** modes; local mode itself performs no HTTP requests. Do not enable
@@ -69,9 +69,9 @@ The corresponding workflow-level graph fragment is:
 
 Nyx Pipeline injects these bindings into the child process environment, including
 when sandboxed. The PF reads the value via `context.environment.get('ASTROMETRY_API_KEY')`.
-SDK 0.1.3 exposes a read-only snapshot of the effective process environment.
+SDK 0.1.7 exposes a read-only snapshot of the effective process environment.
 Values are masked in
-the editor but are not encrypted by Nyx Pipeline 0.2.11: MQTT, SQLite, run
+the editor but are not encrypted by Nyx Pipeline 0.2.51: MQTT, SQLite, run
 manifests and full workflow exports may contain the plaintext key. Protect the
 broker and server storage and do not share unredacted exports.
 
@@ -79,24 +79,26 @@ For standalone execution only, export the variable in the shell as shown below.
 Only send credentials and images to trusted endpoints. Prefer HTTPS (HTTP is
 allowed for local services).
 
-The local backend creates its own minimal solver configuration in the workdir.
-The system index location is `/usr/share/astrometry`, which is available under
-Nyx's read-only `/usr` mount. To use another index location, bind it as the
-`index_directory` input. The directory must contain regular `index-*.fits` files
-at its root. The server's dataset validation may reject symbolic links. The
-solver must be installed on the actual worker host, not the client workstation.
+The local backend uses `/etc/astrometry.cfg` if the `index_directory` parameter
+is empty and that configuration is visible. Otherwise it creates a private
+configuration pointing to the chosen directory (default `/usr/share/astrometry`).
+The directory must contain `index-*.fits` files at its root. Nyx bubblewrap
+mounts `/usr` read-only but does not normally expose arbitrary host paths or
+`/etc/astrometry.cfg`. A custom index directory must be visible to the solver;
+setting this parameter does not grant filesystem access. The solver must be
+installed on the actual worker host, not the client workstation.
 
 ## Inputs and outputs
 
 | Slot | Direction | Type | Required |
 | --- | --- | --- | --- |
-| `image` | Input | `.fits`, `.fit`, `.fts` | Yes |
-| `index_directory` | Input | Directory | No; local only |
-| `image` | Output | `.fits` | Yes |
+| `image` | Input | File (`.fits`, `.fit`, `.fts`) | Yes |
+| `image` | Output | File (`.fits`, `.fit`, `.fts`) | Yes |
 
 The initial version intentionally accepts only single-HDU, two-dimensional FITS
 images. FITS cubes, mosaics with multiple HDUs, compressed FITS and collections
-are outside this contract. The original image is never modified. The calibrated
+are outside this contract. The original image is never modified in copy mode.
+The calibrated
 FITS is the native Astrometry.net output, including its WCS (TAN/SIP when the
 solver returns it). Non-WCS header metadata is handled by Astrometry.net; exact
 header-card preservation is not guaranteed. The PF verifies pixel equality,
@@ -107,6 +109,8 @@ corners. These checks do not constitute an independent astrometric accuracy test
 
 | Parameter | Default | Description |
 | --- | --- | --- |
+| `in_place` | `false` | Replace input only in standalone mode; see below |
+| `index_directory` | `""` | Optional local index directory |
 | `backend` | `local` | `local` or `web` |
 | `server_url` | `https://nova.astrometry.net` | Base URL for the web backend |
 | `scale_min` | `null` | Lower pixel scale bound, arcsec/pixel |
@@ -126,6 +130,22 @@ clock deadline. A remote job may continue after a client timeout or cancellation
 The web upload uses `requests` multipart encoding and buffers the image in RAM.
 The local solver CPU limit and subprocess timeout are set from the same parameter.
 Adjust Nyx scheduling memory to the image and indexes used (default 2048 MiB).
+
+## Output mode
+
+- `in_place = false` (default): publish the solved FITS to the SDK-assigned
+  output path; the input remains unchanged.
+- `in_place = true`: standalone only. Bind both `inputs.image` and
+  `outputs.image` to the same FITS file. The solve and validation happen in a
+  private directory before the input is atomically replaced. Failed solving or
+  validation leaves the original intact. The replacement uses the native solved
+  FITS, so exact preservation of non-WCS cards is not guaranteed.
+
+Nyx Pipeline 0.2.51 assigns a separate staging output to each task and treats
+inputs as immutable, including when sandboxing is disabled. Managed runs reject
+`in_place = true` before processing. Supporting true in-place updates in managed
+runs would require a change to the server's artifact and execution contract.
+There is no implicit fallback to copy mode.
 
 ## Standalone execution
 
@@ -180,7 +200,14 @@ nyx-pf-astrometry --workdir work/web --config examples/web.json
 unset ASTROMETRY_API_KEY
 ```
 
-Both examples write `output/solved.fits` relative to the invocation directory.
+The local and web copy examples write `output/solved.fits` relative to the
+invocation directory. For standalone replacement of `image.fits`, use:
+
+```bash
+./pfs/astrometry.py --workdir work/in-place --config examples/in_place.json
+```
+
+This intentionally modifies the original file after successful validation.
 Use distinct paths for concurrent standalone runs. Nyx-managed runs already
 provide private work directories and staging output paths. The PF emits SDK
 progress events and returns a nonzero exit code when solving or validation fails.
@@ -197,7 +224,7 @@ mocked Nova requests. FITS/WCS tests use synthetic images; they do not prove tha
 a real star field is solved successfully. Neither a Nova API key nor local
 astrometric index files are needed for these tests. A GitHub Actions workflow is
 provided. If the SDK is not available on the configured package index, set the
-repository variable `NYX_SDK_SOURCE` to an installable SDK 0.1.3 package URL
+repository variable `NYX_SDK_SOURCE` to an installable SDK 0.1.7 package URL
 (or a `git+https` source URL including the SDK subdirectory and pinned revision).
 
 ## GitHub publishing
@@ -207,10 +234,10 @@ git init
 git add .
 git commit -m "Initial Astrometry.net processing function"
 git branch -M main
-git tag v1.0.0
+git tag v1.1.0
 git remote add origin https://github.com/YOUR-ACCOUNT/nyx-pf-astrometry.git
 git push -u origin main
-git push origin v1.0.0
+git push origin v1.1.0
 ```
 
 ## References

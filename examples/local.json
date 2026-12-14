@@ -10,6 +10,7 @@
         "backend": "local",
         "scale_min": 0.8,
         "scale_max": 1.2,
-        "timeout": 600
+        "timeout": 600,
+        "in_place": false
     }
 }

@@ -32,9 +32,13 @@ def test_descriptor():
 
     assert descriptor['id'] == manifest['processing_functions'][0]['id']
     assert descriptor['parameters']['backend']['choices'] == ['local', 'web']
-    assert descriptor['outputs']['image']['extensions'] == ['.fits']
+    assert descriptor['outputs']['image']['extensions'] == ['.fits', '.fit', '.fts']
+    assert descriptor['inputs']['image']['type'] == 'file'
+    assert descriptor['outputs']['image']['type'] == 'file'
+    assert descriptor['parameters']['in_place']['default'] is False
+    assert descriptor['parameters']['index_directory']['type'] == 'string'
     assert descriptor['network'] is True
-    assert set(descriptor['inputs']) == {'image', 'index_directory'}
+    assert set(descriptor['inputs']) == {'image'}
 
 ########################################################################################################################
 
@@ -71,7 +75,8 @@ def test_local_command(tmp_path, monkeypatch):
     source.write_bytes(b'input')
 
     parameters = function.Astrometry.DESCRIPTOR.effective_parameters({
-        'scale_min': 1.0, 'scale_max': 2.0, 'center_ra': 10.0, 'center_dec': -20.0
+        'scale_min': 1.0, 'scale_max': 2.0, 'center_ra': 10.0, 'center_dec': -20.0,
+        'index_directory': str(indexes)
     })
 
     monkeypatch.setattr(local.shutil, 'which', lambda name: '/usr/bin/solve-field')
@@ -79,7 +84,7 @@ def test_local_command(tmp_path, monkeypatch):
     with mock.patch.object(local.subprocess, 'run') as run:
 
         with pytest.raises(RuntimeError, match = 'did not solve'):
-            local.solve(source, result, tmp_path, indexes, parameters, mock.Mock())
+            local.solve(source, result, tmp_path, parameters, mock.Mock())
 
         command = run.call_args.args[0]
 
@@ -91,7 +96,7 @@ def test_local_command(tmp_path, monkeypatch):
         (tmp_path / 'solved.flag').write_bytes(b'\x01')
         result.touch()
 
-        local.solve(source, result, tmp_path, indexes, parameters, mock.Mock())
+        local.solve(source, result, tmp_path, parameters, mock.Mock())
 
 ########################################################################################################################
 
@@ -251,5 +256,83 @@ def test_fits_validation(tmp_path):
 
     with pytest.raises(RuntimeError, match = 'celestial WCS'):
         fits.check_solution(source, result)
+
+########################################################################################################################
+
+@pytest.mark.parametrize('in_place, managed, same_path, success', [
+    (False, True, False, True),
+    (False, False, True, False),
+    (True, False, True, True),
+    (True, False, False, False),
+    (True, True, True, False),
+    (True, True, False, False)
+])
+def test_output_mode(tmp_path, in_place, managed, same_path, success):
+    """Check output binding and preserve the original on rejected modes."""
+
+    source = tmp_path / 'input.fits'
+    output = source if same_path else tmp_path / 'output.fits'
+
+    source.write_bytes(b'original')
+
+    config = {
+        'schema_version': 1,
+        'inputs': {'image': str(source)},
+        'outputs': {'image': str(output)},
+        'parameters': {'in_place': in_place}
+    }
+
+    if managed:
+        config['run_id'] = 'run'
+
+    context = pf.Context(config, function.Astrometry.DESCRIPTOR, tmp_path, logging.getLogger(__name__), 1)
+
+    with mock.patch.object(fits, 'check_image'), mock.patch.object(fits, 'check_solution'), \
+         mock.patch.object(local, 'solve') as solver:
+
+        solver.side_effect = lambda source, result, *args: result.write_bytes(b'solved')
+
+        if success:
+
+            function.Astrometry().process(context)
+
+            assert output.read_bytes() == b'solved'
+            assert source.read_bytes() == (b'solved' if in_place else b'original')
+
+        else:
+
+            with pytest.raises(ValueError):
+                function.Astrometry().process(context)
+
+            solver.assert_not_called()
+            assert source.read_bytes() == b'original'
+
+########################################################################################################################
+
+def test_failed_in_place(tmp_path):
+    """Never overwrite the original if validation fails."""
+
+    source = tmp_path / 'input.fits'
+    source.write_bytes(b'original')
+
+    config = {
+        'schema_version': 1,
+        'inputs': {'image': str(source)},
+        'outputs': {'image': str(source)},
+        'parameters': {'in_place': True}
+    }
+
+    context = pf.Context(config, function.Astrometry.DESCRIPTOR, tmp_path, logging.getLogger(__name__), 1)
+
+    with mock.patch.object(fits, 'check_image'), \
+         mock.patch.object(fits, 'check_solution', side_effect = RuntimeError('Invalid WCS')), \
+         mock.patch.object(local, 'solve') as solver:
+
+        solver.side_effect = lambda source, result, *args: result.write_bytes(b'invalid')
+
+        with pytest.raises(RuntimeError, match = 'Invalid WCS'):
+            function.Astrometry().process(context)
+
+    assert source.read_bytes() == b'original'
 
 ########################################################################################################################

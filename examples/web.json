@@ -9,6 +9,7 @@
     "parameters": {
         "backend": "web",
         "server_url": "https://nova.astrometry.net",
-        "timeout": 600
+        "timeout": 600,
+        "in_place": false
     }
 }
