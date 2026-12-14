@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 ########################################################################################################################
 
+import json
 import os
 import pathlib
 import shutil
@@ -17,31 +18,33 @@ import pf_astrometry.fits as fits
 ########################################################################################################################
 
 class Astrometry(pf.ProcessingFunction):
-    """Solve a two-dimensional FITS image with Astrometry.net."""
+    """Solve an ordered list of two-dimensional FITS images with Astrometry.net."""
 
     DESCRIPTOR = pf.Descriptor(
         id = 'astrometry',
         name = 'Astrometry.net',
-        version = '1.1.0',
+        version = '1.2.0',
         category = 'Astrometry',
-        description = 'Determine the celestial WCS of a FITS image using Astrometry.net.',
+        description = 'Determine the celestial WCS of one or more FITS images using Astrometry.net.',
         keywords = ['astrometry', 'plate solving', 'FITS', 'WCS'],
         documentation = 'https://astrometry.net/doc/',
         network = True,
         resources = pf.Resources(threads = 1, mem_mb = 2048),
         inputs = {
-            'image': pf.Slot(
-                type = 'file',
-                label = 'Input image',
-                description = 'Two-dimensional FITS image in the primary HDU.',
+            'images': pf.Slot(
+                type = 'files',
+                label = 'Input images',
+                description = 'One or more two-dimensional FITS images in the primary HDU.',
+                min_items = 1,
                 extensions = ['.fits', '.fit', '.fts']
             )
         },
         outputs = {
-            'image': pf.Slot(
-                type = 'file',
-                label = 'Solved image',
-                description = 'FITS image with a validated celestial WCS.',
+            'images': pf.Slot(
+                type = 'files',
+                label = 'Solved images',
+                description = 'Solved FITS images in the original order.',
+                min_items = 1,
                 extensions = ['.fits', '.fit', '.fts']
             )
         },
@@ -49,7 +52,7 @@ class Astrometry(pf.ProcessingFunction):
             'in_place': pf.Parameter(
                 type = 'bool',
                 label = 'In place',
-                description = 'Replace the original FITS after validation (standalone only).',
+                description = 'Replace each original FITS after validation (standalone only).',
                 default = False
             ),
             'index_directory': pf.Parameter(
@@ -119,7 +122,7 @@ class Astrometry(pf.ProcessingFunction):
             ),
             'timeout': pf.Parameter(
                 type = 'int',
-                label = 'Timeout',
+                label = 'Timeout per image',
                 unit = 's',
                 default = 600,
                 min = 10,
@@ -132,28 +135,22 @@ class Astrometry(pf.ProcessingFunction):
     ####################################################################################################################
 
     def process(self, context: pf.Context) -> None:
-        """Resolve input and parameters, solve the image and publish the result.
+        """Solve all input images in order and publish the resulting collection.
 
-        Parameters
-        ----------
-        context : pf.Context
-            Validated task configuration, paths, environment, logger and progress reporting.
-
-        Raises
-        ------
-        ValueError
-            If the parameters or input image are inconsistent.
-        RuntimeError
-            If solving fails or the resulting WCS is invalid.
+        Copy mode publishes the collection only after all images are solved.
+        Standalone in-place mode replaces each image after its own validation.
         """
 
         ################################################################################################################
         # VALIDATE INPUT AND PARAMETERS                                                                                #
         ################################################################################################################
 
-        source = context.inputs['image'].resolve()
-        output = context.outputs['image'].resolve()
+        source = context.inputs['images'].resolve()
+        output = context.outputs['images'].resolve()
         parameters = context.parameters
+        images = [path.resolve() for path in context.collection('images')]
+
+        _check_parameters(parameters)
 
         if parameters['in_place']:
 
@@ -161,64 +158,130 @@ class Astrometry(pf.ProcessingFunction):
                 raise ValueError('In-place astrometry is not supported in managed Nyx runs: inputs are immutable')
 
             if source != output:
-                raise ValueError('In-place astrometry requires the input and output to be the same file')
+                raise ValueError('In-place astrometry requires the same input and output collection')
+
+            if any(not path.is_relative_to(source) for path in images):
+                raise ValueError('In-place astrometry requires collection-owned files')
+
+            if json.loads((source / 'manifest.json').read_text(encoding = 'utf-8'))['schema_version'] != 1:
+                raise ValueError('In-place astrometry requires a local collection manifest')
+
+            identities = [(stat.st_dev, stat.st_ino) for stat in (path.stat() for path in images)]
+
+            if len(set(identities)) != len(images) or any(path.stat().st_nlink != 1 for path in images):
+                raise ValueError('In-place astrometry does not support shared hard links')
 
         else:
 
-            if source == output or (output.exists() and source.samefile(output)):
-                raise ValueError('Copy mode requires different input and output files')
+            if output.exists() or output.is_relative_to(source):
+                raise ValueError('Copy mode requires a new output directory outside the input collection')
 
-        _check_parameters(parameters)
-        fits.check_image(source)
+        api_key = ''
 
-        context.progress(5.0, 'Input validated')
+        if parameters['backend'] == 'web':
+
+            api_key = context.environment.get('ASTROMETRY_API_KEY', '').strip()
+
+            if not api_key:
+                raise ValueError('Missing ASTROMETRY_API_KEY environment variable')
 
         ################################################################################################################
-        # SOLVE IN A PRIVATE DIRECTORY                                                                                 #
+        # SOLVE THE COLLECTION                                                                                         #
         ################################################################################################################
 
-        with tempfile.TemporaryDirectory(prefix = 'astrometry-', dir = context.workdir.resolve()) as directory:
+        count = len(images)
 
-            workdir = pathlib.Path(directory)
-            result = workdir / 'solved.fits'
+        context.progress(0.0, f'Solving {count} FITS image(s)')
 
-            if parameters['backend'] == 'local':
+        if parameters['in_place']:
 
-                local.solve(source, result, workdir, parameters, context)
+            for index, image in enumerate(images):
 
-            else:
+                _solve_image(image, image, api_key, context, index, count)
 
-                api_key = context.environment.get('ASTROMETRY_API_KEY', '').strip()
+        else:
 
-                if not api_key:
-                    raise ValueError('Missing ASTROMETRY_API_KEY environment variable')
+            with tempfile.TemporaryDirectory(prefix = '.astrometry-', dir = output.parent) as directory:
 
-                web.solve(source, result, api_key, parameters, context)
+                staging = pathlib.Path(directory) / 'collection'
+                products = []
 
-            ############################################################################################################
-            # VALIDATE AND PUBLISH THE SOLVED IMAGE                                                                    #
-            ############################################################################################################
+                for index, image in enumerate(images):
 
-            context.progress(90.0, 'Validating celestial WCS and image pixels')
+                    destination = staging / 'files' / f'{index:08d}' / image.name
+                    destination.parent.mkdir(parents = True)
 
-            fits.check_solution(source, result)
+                    _solve_image(image, destination, api_key, context, index, count)
 
-            with tempfile.NamedTemporaryFile(dir = output.parent, suffix = '.fits', delete = False) as stream:
+                    products.append(destination.relative_to(staging).as_posix())
 
-                temporary = pathlib.Path(stream.name)
+                (staging / 'manifest.json').write_text(
+                    json.dumps(dict(schema_version = 1, files = products), indent = 4) + '\n',
+                    encoding = 'utf-8'
+                )
 
-            try:
+                os.replace(staging, output)
 
-                shutil.copyfile(result, temporary)
-                shutil.copymode(source, temporary)
+        context.progress(100.0, f'{count} solved FITS image(s) written')
 
-                os.replace(temporary, output)
+########################################################################################################################
 
-            finally:
+def _solve_image(source: pathlib.Path, output: pathlib.Path, api_key: str,
+                 context: pf.Context, index: int, count: int) -> None:
+    """Solve and validate one FITS image, then atomically publish it."""
 
-                temporary.unlink(missing_ok = True)
+    parameters = context.parameters
 
-        context.progress(100.0, 'Solved FITS image written')
+    def progress(percent: float, message: str = '') -> None:
+        """Map per-image solver progress onto collection progress."""
+
+        context.progress((index * 100.0 + percent) / count, f'[{index + 1}/{count}] {source.name}: {message}')
+
+    ####################################################################################################################
+    # VALIDATE AND SOLVE                                                                                               #
+    ####################################################################################################################
+
+    fits.check_image(source)
+
+    progress(5.0, 'Input validated')
+
+    with tempfile.TemporaryDirectory(prefix = 'astrometry-', dir = context.workdir.resolve()) as directory:
+
+        workdir = pathlib.Path(directory)
+        result = workdir / 'solved.fits'
+
+        if parameters['backend'] == 'local':
+
+            local.solve(source, result, workdir, parameters, context, progress)
+
+        else:
+
+            web.solve(source, result, api_key, parameters, context, progress)
+
+        ################################################################################################################
+        # VALIDATE AND PUBLISH THE SOLVED IMAGE                                                                         #
+        ################################################################################################################
+
+        progress(90.0, 'Validating celestial WCS and image pixels')
+
+        fits.check_solution(source, result)
+
+        with tempfile.NamedTemporaryFile(dir = output.parent, suffix = '.fits', delete = False) as stream:
+
+            temporary = pathlib.Path(stream.name)
+
+        try:
+
+            shutil.copyfile(result, temporary)
+            shutil.copymode(source, temporary)
+
+            os.replace(temporary, output)
+
+        finally:
+
+            temporary.unlink(missing_ok = True)
+
+    progress(99.0, 'Image solved')
 
 ########################################################################################################################
 

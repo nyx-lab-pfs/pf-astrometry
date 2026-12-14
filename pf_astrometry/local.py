@@ -2,6 +2,7 @@
 ########################################################################################################################
 
 import pathlib
+import typing
 import shutil
 import subprocess
 
@@ -12,7 +13,8 @@ import nyx_pipeline_pf as pf
 ########################################################################################################################
 
 def solve(source: pathlib.Path, result: pathlib.Path, workdir: pathlib.Path,
-          parameters: dict, context: pf.Context) -> None:
+          parameters: dict, context: pf.Context,
+          progress: typing.Callable[[float, str], None] | None = None) -> None:
     """Run the local Astrometry.net executable against installed indexes.
 
     Parameters
@@ -25,12 +27,17 @@ def solve(source: pathlib.Path, result: pathlib.Path, workdir: pathlib.Path,
         Effective solving hints and timeout.
     context : pf.Context
         Task logger and progress reporting.
+    progress : callable or None
+        Optional per-image progress callback. Defaults to context.progress.
 
     Raises
     ------
     RuntimeError
         If the executable, indexes or successful solution are unavailable.
     """
+
+    if progress is None:
+        progress = context.progress
 
     ####################################################################################################################
     # PREPARE THE SOLVER                                                                                               #
@@ -102,7 +109,7 @@ def solve(source: pathlib.Path, result: pathlib.Path, workdir: pathlib.Path,
     # EXECUTE AND CHECK SUCCESS                                                                                        #
     ####################################################################################################################
 
-    context.progress(15.0, 'Running local solve-field')
+    progress(15.0, 'Running local solve-field')
 
     # The parent solver writes detailed diagnostics to its stdout/stderr (captured by Nyx).
 
@@ -121,6 +128,6 @@ def solve(source: pathlib.Path, result: pathlib.Path, workdir: pathlib.Path,
     if not marker.is_file() or marker.read_bytes() != b'\x01' or not result.is_file():
         raise RuntimeError('Astrometry.net did not solve the field')
 
-    context.progress(85.0, 'Local solution found')
+    progress(85.0, 'Local solution found')
 
 ########################################################################################################################

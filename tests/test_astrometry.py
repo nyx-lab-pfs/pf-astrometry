@@ -22,6 +22,31 @@ import pf_astrometry.fits as fits
 
 ########################################################################################################################
 
+def _collection(directory, names, references = False):
+    """Create a local collection or a trusted reference manifest for tests."""
+
+    directory.mkdir(parents = True)
+
+    for name in names:
+
+        path = directory / name
+        path.parent.mkdir(parents = True, exist_ok = True)
+        path.write_bytes(b'original')
+
+    (directory / 'manifest.json').write_text(json.dumps({
+        'schema_version': 2 if references else 1,
+        'files': names
+    }))
+
+########################################################################################################################
+
+def _products(directory):
+    """Resolve output members in manifest order."""
+
+    return [directory / name for name in json.loads((directory / 'manifest.json').read_text())['files']]
+
+########################################################################################################################
+
 def test_descriptor():
     """Check the actual SDK CLI descriptor and repository entry."""
 
@@ -32,13 +57,13 @@ def test_descriptor():
 
     assert descriptor['id'] == manifest['processing_functions'][0]['id']
     assert descriptor['parameters']['backend']['choices'] == ['local', 'web']
-    assert descriptor['outputs']['image']['extensions'] == ['.fits', '.fit', '.fts']
-    assert descriptor['inputs']['image']['type'] == 'file'
-    assert descriptor['outputs']['image']['type'] == 'file'
+    assert descriptor['outputs']['images']['extensions'] == ['.fits', '.fit', '.fts']
+    assert descriptor['inputs']['images']['type'] == 'files'
+    assert descriptor['outputs']['images']['type'] == 'files'
     assert descriptor['parameters']['in_place']['default'] is False
     assert descriptor['parameters']['index_directory']['type'] == 'string'
     assert descriptor['network'] is True
-    assert set(descriptor['inputs']) == {'image'}
+    assert set(descriptor['inputs']) == {'images'}
 
 ########################################################################################################################
 
@@ -109,15 +134,15 @@ def test_environment_key(tmp_path, monkeypatch, backend, key):
     if key is not None:
         monkeypatch.setenv('ASTROMETRY_API_KEY', key)
 
-    source = tmp_path / 'input.fits'
-    output = tmp_path / 'output.fits'
-    source.touch()
+    source = tmp_path / 'input'
+    output = tmp_path / 'output'
+    _collection(source, ['input.fits'])
 
     context = pf.Context(
         config = {
             'schema_version': 1,
-            'inputs': {'image': str(source)},
-            'outputs': {'image': str(output)},
+            'inputs': {'images': str(source)},
+            'outputs': {'images': str(output)},
             'parameters': {'backend': backend}
         },
         descriptor = function.Astrometry.DESCRIPTOR,
@@ -154,7 +179,7 @@ def test_environment_key(tmp_path, monkeypatch, backend, key):
 
             function.Astrometry().process(context)
 
-            assert output.read_bytes() == b'FITS'
+            assert _products(output)[0].read_bytes() == b'FITS'
 
             if backend == 'web':
                 assert web_solve.call_args.args[2] == key
@@ -270,15 +295,15 @@ def test_fits_validation(tmp_path):
 def test_output_mode(tmp_path, in_place, managed, same_path, success):
     """Check output binding and preserve the original on rejected modes."""
 
-    source = tmp_path / 'input.fits'
-    output = source if same_path else tmp_path / 'output.fits'
+    source = tmp_path / 'input'
+    output = source if same_path else tmp_path / 'output'
 
-    source.write_bytes(b'original')
+    _collection(source, ['input.fits'])
 
     config = {
         'schema_version': 1,
-        'inputs': {'image': str(source)},
-        'outputs': {'image': str(output)},
+        'inputs': {'images': str(source)},
+        'outputs': {'images': str(output)},
         'parameters': {'in_place': in_place}
     }
 
@@ -296,8 +321,8 @@ def test_output_mode(tmp_path, in_place, managed, same_path, success):
 
             function.Astrometry().process(context)
 
-            assert output.read_bytes() == b'solved'
-            assert source.read_bytes() == (b'solved' if in_place else b'original')
+            assert _products(output)[0].read_bytes() == b'solved'
+            assert _products(source)[0].read_bytes() == (b'solved' if in_place else b'original')
 
         else:
 
@@ -305,20 +330,20 @@ def test_output_mode(tmp_path, in_place, managed, same_path, success):
                 function.Astrometry().process(context)
 
             solver.assert_not_called()
-            assert source.read_bytes() == b'original'
+            assert _products(source)[0].read_bytes() == b'original'
 
 ########################################################################################################################
 
 def test_failed_in_place(tmp_path):
     """Never overwrite the original if validation fails."""
 
-    source = tmp_path / 'input.fits'
-    source.write_bytes(b'original')
+    source = tmp_path / 'input'
+    _collection(source, ['input.fits'])
 
     config = {
         'schema_version': 1,
-        'inputs': {'image': str(source)},
-        'outputs': {'image': str(source)},
+        'inputs': {'images': str(source)},
+        'outputs': {'images': str(source)},
         'parameters': {'in_place': True}
     }
 
@@ -333,6 +358,90 @@ def test_failed_in_place(tmp_path):
         with pytest.raises(RuntimeError, match = 'Invalid WCS'):
             function.Astrometry().process(context)
 
-    assert source.read_bytes() == b'original'
+    assert _products(source)[0].read_bytes() == b'original'
+
+########################################################################################################################
+
+@pytest.mark.parametrize('references', [False, True])
+@pytest.mark.parametrize('count', [1, 3])
+def test_batch(tmp_path, references, count):
+    """Solve ordered files, including singleton and external glob collections."""
+
+    source = tmp_path / 'input'
+    output = tmp_path / 'output'
+    names = [f'{index}/image.fits' for index in range(count)]
+
+    if references:
+        names = [str(tmp_path / 'dataset' / name) for name in names]
+
+    _collection(source, names, references)
+
+    config = {
+        'schema_version': 1,
+        'inputs': {'images': str(source)},
+        'outputs': {'images': str(output)},
+        'parameters': {},
+        'reference_inputs': ['images'] if references else []
+    }
+
+    context = pf.Context(config, function.Astrometry.DESCRIPTOR, tmp_path, logging.getLogger(__name__), 1)
+
+    def solve(image, result, *args):
+        """Simulate a separate solve for each image."""
+
+        result.write_bytes(image.parent.name.encode())
+
+    with mock.patch.object(fits, 'check_image'), mock.patch.object(fits, 'check_solution'), \
+         mock.patch.object(local, 'solve', side_effect = solve) as solver, \
+         mock.patch.object(context, 'progress') as progress:
+
+        function.Astrometry().process(context)
+
+        assert solver.call_count == count
+        values = [call.args[0] for call in progress.call_args_list]
+        assert values == sorted(values)
+        assert values[-1] == 100.0
+
+    pf.check_path(output, function.Astrometry.DESCRIPTOR.outputs['images'])
+
+    assert [path.name for path in _products(output)] == ['image.fits'] * count
+    assert [path.read_bytes() for path in _products(output)] == [str(i).encode() for i in range(count)]
+    assert all(path.read_bytes() == b'original' for path in _products(source))
+
+########################################################################################################################
+
+@pytest.mark.parametrize('in_place', [False, True])
+def test_batch_failure(tmp_path, in_place):
+    """Never publish a partial copy or replace a failed original."""
+
+    source = tmp_path / 'input'
+    output = source if in_place else tmp_path / 'output'
+    _collection(source, ['first.fits', 'second.fits'])
+
+    context = pf.Context({
+        'schema_version': 1,
+        'inputs': {'images': str(source)},
+        'outputs': {'images': str(output)},
+        'parameters': {'in_place': in_place}
+    }, function.Astrometry.DESCRIPTOR, tmp_path, logging.getLogger(__name__), 1)
+
+    def solve(image, result, *args):
+        """Simulate a successful first solve and a failed second solve."""
+
+        if image.name == 'second.fits':
+            raise RuntimeError('No solution')
+
+        result.write_bytes(b'solved')
+
+    with mock.patch.object(fits, 'check_image'), mock.patch.object(fits, 'check_solution'), \
+         mock.patch.object(local, 'solve', side_effect = solve):
+
+        with pytest.raises(RuntimeError, match = 'No solution'):
+            function.Astrometry().process(context)
+
+    assert (source / 'first.fits').read_bytes() == (b'solved' if in_place else b'original')
+    assert (source / 'second.fits').read_bytes() == b'original'
+    assert output.exists() == in_place
+    assert not list(tmp_path.glob('.astrometry-*'))
 
 ########################################################################################################################

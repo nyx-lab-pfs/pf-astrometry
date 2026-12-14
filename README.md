@@ -1,10 +1,10 @@
 # Nyx PF — Astrometry.net
 
 An executable Processing Function (PF) for [Nyx Pipeline](https://nyxlib.org/).
-It plate-solves one astronomical FITS image and writes its celestial World
-Coordinate System (WCS) to a new FITS file, or replaces the input in standalone
-in-place mode. Pixel values are checked against
-the input before the result is published. There is no resampling or photometric
+It plate-solves one or more astronomical FITS images, independently and in
+manifest order, and writes their celestial World Coordinate Systems (WCS) to
+new FITS files, or replaces each input in standalone in-place mode. Pixel values
+are checked against each input before the result is published. There is no resampling or photometric
 calibration.
 
 ## Backends
@@ -28,11 +28,11 @@ No SDK patch is required. If the SDK is installed from a local checkout, configu
 `sdk_path` to the matching SDK source as usual.
 Python 3.12 or later is required.
 
-1. Publish the contents of this repository to GitHub and create a `v1.1.0` tag.
+1. Publish the contents of this repository to GitHub and create a `v1.2.0` tag.
 2. Register the Git repository in Nyx Pipeline using its HTTPS URL and tag
    (or a pinned commit), then install the revision.
-3. Add the `Astrometry.net` PF to a graph, bind the input image, select a backend
-   and connect the solved image to downstream PFs.
+3. Add the `Astrometry.net` PF to a graph, bind one or more input images, select a backend
+   and connect the solved images to downstream PFs (for example via File Glob).
 
 The server installs the Python dependencies from `pyproject.toml` along with the
 SDK. It uses `repository.json` to discover `pfs/astrometry.py`; the descriptor
@@ -92,12 +92,20 @@ installed on the actual worker host, not the client workstation.
 
 | Slot | Direction | Type | Required |
 | --- | --- | --- | --- |
-| `image` | Input | File (`.fits`, `.fit`, `.fts`) | Yes |
-| `image` | Output | File (`.fits`, `.fit`, `.fts`) | Yes |
+| `images` | Input | Files (`.fits`, `.fit`, `.fts`) | Yes (minimum 1) |
+| `images` | Output | Files (`.fits`, `.fit`, `.fts`) | Yes (minimum 1) |
 
-The initial version intentionally accepts only single-HDU, two-dimensional FITS
-images. FITS cubes, mosaics with multiple HDUs, compressed FITS and collections
-are outside this contract. The original image is never modified in copy mode.
+A Nyx `files` slot represents an ordered collection of one or more files. A
+single image is a collection with one member; no second slot or mode switch
+is needed. File Glob outputs can be connected directly. A scalar `file` port
+is not interchangeable with a `files` port in Nyx Pipeline 0.2.51.
+The output contains exactly one solved image per input, in the same order.
+Original basenames are retained, including duplicates, using distinct numbered
+subdirectories. The result is a schema-version-1 collection with `manifest.json`.
+
+Each member must be a single-HDU, two-dimensional FITS image. FITS cubes,
+mosaics with multiple HDUs and compressed FITS are outside this contract.
+The original images are never modified in copy mode.
 The calibrated
 FITS is the native Astrometry.net output, including its WCS (TAN/SIP when the
 solver returns it). Non-WCS header metadata is handled by Astrometry.net; exact
@@ -119,7 +127,7 @@ corners. These checks do not constitute an independent astrometric accuracy test
 | `center_dec` | `null` | Approximate field center Dec, degrees |
 | `radius` | `5.0` | Search radius, degrees, when a center is supplied |
 | `downsample` | `1` | Source extraction downsampling factor (1–16) |
-| `timeout` | `600` | Solver timeout in seconds (10–7200) |
+| `timeout` | `600` | Solver timeout per image in seconds (10–7200) |
 
 Both scale bounds must be set together, with the lower bound strictly below the
 upper bound. RA and Dec must also be set together. Leave hints unset for a blind
@@ -130,16 +138,23 @@ clock deadline. A remote job may continue after a client timeout or cancellation
 The web upload uses `requests` multipart encoding and buffers the image in RAM.
 The local solver CPU limit and subprocess timeout are set from the same parameter.
 Adjust Nyx scheduling memory to the image and indexes used (default 2048 MiB).
+Images are processed sequentially with the same hints; memory need not scale
+with the number of images. Overall runtime can scale with the number of images.
+Progress is reported over the entire collection.
 
 ## Output mode
 
-- `in_place = false` (default): publish the solved FITS to the SDK-assigned
-  output path; the input remains unchanged.
-- `in_place = true`: standalone only. Bind both `inputs.image` and
-  `outputs.image` to the same FITS file. The solve and validation happen in a
-  private directory before the input is atomically replaced. Failed solving or
-  validation leaves the original intact. The replacement uses the native solved
-  FITS, so exact preservation of non-WCS cards is not guaranteed.
+- `in_place = false` (default): publish the solved FITS collection to the SDK-assigned
+  output directory; the inputs remain unchanged. The output must be a new directory.
+  If any image fails, the temporary collection is removed and no partial collection
+  is published.
+- `in_place = true`: standalone only. Bind both `inputs.images` and `outputs.images`
+  to the same local collection directory (schema version 1). Each image is solved
+  and validated in a private directory before being atomically replaced. Failed
+  solving or validation leaves that image intact; successfully replaced earlier
+  images are not rolled back if a later image fails. Reference collections and
+  shared hard links are rejected in this mode. The replacement uses the native
+  solved FITS, so exact preservation of non-WCS cards is not guaranteed.
 
 Nyx Pipeline 0.2.51 assigns a separate staging output to each task and treats
 inputs as immutable, including when sandboxing is disabled. Managed runs reject
@@ -180,9 +195,27 @@ sudo apt install astrometry.net
 
 Install the index files appropriate to the field of view of your instrument;
 see the [Astrometry.net installation guide](https://astrometry.net/doc/readme.html).
-No index catalogs are bundled with this PF. Place an input named `image.fits` in
-the current directory and adapt `examples/local.json` to your actual pixel scale
-(or omit both bounds for blind solving).
+No index catalogs are bundled with this PF. Prepare an ordered input collection
+in the current directory:
+
+```bash
+mkdir -p input
+cp /path/to/image.fits input/
+cp examples/manifest.json input/manifest.json
+```
+
+The manifest is a JSON object such as:
+
+```json
+{
+    "schema_version": 1,
+    "files": ["image.fits"]
+}
+```
+
+For multiple images, copy them into `input/` and list their relative paths in
+`files`, in the desired order. Adapt `examples/local.json` to your actual pixel
+scale (or omit both bounds for blind solving).
 
 ```bash
 nyx-pf-astrometry --workdir work/local --config examples/local.json
@@ -200,14 +233,15 @@ nyx-pf-astrometry --workdir work/web --config examples/web.json
 unset ASTROMETRY_API_KEY
 ```
 
-The local and web copy examples write `output/solved.fits` relative to the
-invocation directory. For standalone replacement of `image.fits`, use:
+The local and web copy examples write a collection at `output/solved/` relative
+to the invocation directory. Use a fresh output directory for each run. For
+standalone replacement of the FITS files in `input/`, use:
 
 ```bash
 ./pfs/astrometry.py --workdir work/in-place --config examples/in_place.json
 ```
 
-This intentionally modifies the original file after successful validation.
+This intentionally modifies each original file after successful validation.
 Use distinct paths for concurrent standalone runs. Nyx-managed runs already
 provide private work directories and staging output paths. The PF emits SDK
 progress events and returns a nonzero exit code when solving or validation fails.
@@ -220,7 +254,8 @@ python -m pytest -q
 ```
 
 The tests exercise the SDK descriptor, parameter checking, the local command and
-mocked Nova requests. FITS/WCS tests use synthetic images; they do not prove that
+mocked Nova requests, singleton and multi-image collections, File Glob reference
+collections, duplicate basenames, and failure handling. FITS/WCS tests use synthetic images; they do not prove that
 a real star field is solved successfully. Neither a Nova API key nor local
 astrometric index files are needed for these tests. A GitHub Actions workflow is
 provided. If the SDK is not available on the configured package index, set the
@@ -234,10 +269,10 @@ git init
 git add .
 git commit -m "Initial Astrometry.net processing function"
 git branch -M main
-git tag v1.1.0
+git tag v1.2.0
 git remote add origin https://github.com/YOUR-ACCOUNT/nyx-pf-astrometry.git
 git push -u origin main
-git push origin v1.1.0
+git push origin v1.2.0
 ```
 
 ## References

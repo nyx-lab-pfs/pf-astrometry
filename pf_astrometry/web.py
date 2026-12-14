@@ -3,6 +3,7 @@
 
 import json
 import pathlib
+import typing
 import time
 import urllib.parse
 
@@ -15,7 +16,8 @@ import nyx_pipeline_pf as pf
 ########################################################################################################################
 
 def solve(source: pathlib.Path, result: pathlib.Path, api_key: str,
-          parameters: dict, context: pf.Context) -> None:
+          parameters: dict, context: pf.Context,
+          progress: typing.Callable[[float, str], None] | None = None) -> None:
     """Submit a FITS image to a Nova-compatible API and retrieve its solved FITS.
 
     Parameters
@@ -28,12 +30,17 @@ def solve(source: pathlib.Path, result: pathlib.Path, api_key: str,
         Effective solving hints, service URL and timeout.
     context : pf.Context
         Task logger and progress reporting.
+    progress : callable or None
+        Optional per-image progress callback. Defaults to context.progress.
 
     Raises
     ------
     RuntimeError
         If the service rejects the request, fails to solve, or times out.
     """
+
+    if progress is None:
+        progress = context.progress
 
     ####################################################################################################################
     # PREPARE THE REQUEST                                                                                              #
@@ -93,7 +100,7 @@ def solve(source: pathlib.Path, result: pathlib.Path, api_key: str,
 
         settings['session'] = login['session']
 
-        context.progress(15.0, 'Uploading image to Nova')
+        progress(15.0, 'Uploading image to Nova')
 
         with source.open('rb') as stream:
 
@@ -106,7 +113,7 @@ def solve(source: pathlib.Path, result: pathlib.Path, api_key: str,
 
         subid = submission['subid']
 
-        context.progress(30.0, f'Waiting for Nova submission {subid}')
+        progress(30.0, f'Waiting for Nova submission {subid}')
 
         ################################################################################################################
         # WAIT FOR THE SOLUTION                                                                                        #
@@ -114,7 +121,7 @@ def solve(source: pathlib.Path, result: pathlib.Path, api_key: str,
 
         job = _wait(session, server, subid, deadline)
 
-        context.progress(75.0, f'Nova job {job} solved; downloading FITS')
+        progress(75.0, f'Nova job {job} solved; downloading FITS')
 
         ################################################################################################################
         # DOWNLOAD THE SOLVED IMAGE                                                                                    #
