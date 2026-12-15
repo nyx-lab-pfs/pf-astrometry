@@ -20,7 +20,7 @@ def solve(source: pathlib.Path, result: pathlib.Path, workdir: pathlib.Path,
     Parameters
     ----------
     source, result : pathlib.Path
-        Input image and private destination for the solved FITS image.
+        Input image and private destination for the WCS FITS header.
     workdir : pathlib.Path
         Private directory for intermediate files and solver configuration.
     parameters : dict
@@ -64,10 +64,7 @@ def solve(source: pathlib.Path, result: pathlib.Path, workdir: pathlib.Path,
         config = workdir / 'astrometry.cfg'
         config.write_text(f'add_path {indexes}\nautoindex\ncpulimit {parameters["timeout"]}\n', encoding = 'utf-8')
 
-    image = workdir / 'image.fits'
     marker = workdir / 'solved.flag'
-
-    shutil.copyfile(source, image)
 
     ####################################################################################################################
     # BUILD COMMAND                                                                                                    #
@@ -81,7 +78,9 @@ def solve(source: pathlib.Path, result: pathlib.Path, workdir: pathlib.Path,
         '--no-plots',
         '--no-verify',
         '--overwrite',
-        '--new-fits', str(result),
+        '--fits-image',
+        '--wcs', str(result),
+        '--new-fits', 'none',
         '--solved', str(marker),
         '--cpulimit', str(parameters['timeout']),
         '--downsample', str(parameters['downsample'])
@@ -103,7 +102,7 @@ def solve(source: pathlib.Path, result: pathlib.Path, workdir: pathlib.Path,
             '--radius', str(parameters['radius'])
         ])
 
-    command.append(str(image))
+    command.append(str(source))
 
     ####################################################################################################################
     # EXECUTE AND CHECK SUCCESS                                                                                        #

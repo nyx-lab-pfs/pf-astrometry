@@ -50,31 +50,64 @@ def check_image(path: pathlib.Path, hdu: int = -1) -> int:
 ########################################################################################################################
 
 def prepare_image(source: pathlib.Path, workdir: pathlib.Path, hdu: int) -> tuple[pathlib.Path, int]:
-    """Extract the selected image into a simple FITS for either solver."""
+    """Extract a finite float32 image for the solver without modifying the source."""
+
+    import numpy as np
 
     import astropy.io.fits as fits
 
     index = check_image(source, hdu)
     image = workdir / 'input.fits'
 
+    ####################################################################################################################
+    # EXTRACT AND SANITIZE THE SOLVER IMAGE                                                                             #
+    ####################################################################################################################
+
     with fits.open(source, memmap = False) as hdus:
 
-        fits.writeto(image, hdus[index].data)
+        with np.errstate(over = 'ignore', invalid = 'ignore'):
+
+            data = hdus[index].data.astype(np.float32)
+
+    valid = np.isfinite(data)
+
+    if not np.any(valid):
+        raise ValueError(f'{source.name}: no finite pixels in the image (HDU {index})')
+
+    if not np.all(valid):
+
+        data[~valid] = np.median(data[valid].astype(np.float64))
+
+    if data.min() == data.max():
+        raise ValueError(f'{source.name}: constant image (HDU {index}); no sources can be detected')
+
+    fits.writeto(image, data)
 
     return image, index
 
 ########################################################################################################################
 
 def merge_solution(source: pathlib.Path, result: pathlib.Path, output: pathlib.Path, hdu: int) -> None:
-    """Copy the original FITS and replace only the selected HDU's primary WCS."""
+    """Copy the original FITS and update the WCS of the selected image HDU."""
 
     import astropy.io.fits as fits
     import astropy.wcs as wcs
 
-    with fits.open(result, memmap = False) as hdus:
+    with fits.open(source, memmap = False) as hdus:
 
-        transform = wcs.WCS(hdus[0].header)
-        header = transform.to_header(relax = True)
+        height, width = hdus[hdu].shape
+
+    header = fits.getheader(result)
+    header['NAXIS'] = 2
+    header['NAXIS1'] = width
+    header['NAXIS2'] = height
+
+    transform = wcs.WCS(header, relax = True)
+
+    if not transform.has_celestial or transform.pixel_n_dim != 2 or transform.world_n_dim != 2:
+        raise RuntimeError('Astrometry.net returned no two-dimensional celestial WCS')
+
+    header = transform.celestial.to_header(relax = True)
 
     shutil.copyfile(source, output)
 
@@ -94,9 +127,10 @@ def merge_solution(source: pathlib.Path, result: pathlib.Path, output: pathlib.P
         for key in list(image.header):
 
             if pattern.fullmatch(key) and key in image.header:
-                del image.header[key]
+                image.header.remove(key, ignore_missing = True, remove_all = True)
 
         image.header.update(header)
+        image.header['WCSNAME'] = 'Astrometry.net'
 
         if 'CHECKSUM' in image.header or 'DATASUM' in image.header:
             image.add_checksum()

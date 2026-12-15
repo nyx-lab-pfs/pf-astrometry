@@ -28,7 +28,7 @@ No SDK patch is required. If the SDK is installed from a local checkout, configu
 `sdk_path` to the matching SDK source as usual.
 Python 3.12 or later is required.
 
-1. Publish the contents of this repository to GitHub and create a `v1.3.0` tag.
+1. Publish the contents of this repository to GitHub and create a `v1.4.0` tag.
 2. Register the Git repository in Nyx Pipeline using its HTTPS URL and tag
    (or a pinned commit), then install the revision.
 3. Add the `Astrometry.net` PF to a graph, bind one or more input images, select a backend
@@ -107,10 +107,14 @@ Each member must contain an ordinary two-dimensional image HDU. By default the
 primary image is preferred, then a unique SCI extension, then the only suitable
 image extension. If ambiguous, set `image_hdu` to its zero-based index. Cubes
 and compressed image HDUs are not supported. Only the selected image is solved;
-other HDUs are retained, not calibrated. Both backends receive an extracted
-single-image FITS. The new primary WCS (including SIP when supplied) is merged
-into a copy of the original FITS, retaining other extensions and non-WCS cards.
-Existing checksums in the selected HDU are updated. The PF validates the pixels
+both backends receive an extracted float32 single-image FITS with non-finite
+pixels replaced by the median of finite pixels. All-invalid and constant images
+are rejected. This preprocessing never changes the original science pixels.
+The local backend requests the WCS only (`--wcs`, `--new-fits none`, `--fits-image`).
+The new primary WCS (including SIP when supplied) is merged into a copy of the
+original FITS, updating only the selected image HDU. Other extensions are retained
+unchanged. The updated HDU has `WCSNAME=Astrometry.net` and existing checksums
+are refreshed. The PF validates the pixels
 and the celestial WCS before publication. These checks do not constitute an
 independent astrometric accuracy test.
 
@@ -133,14 +137,15 @@ independent astrometric accuracy test.
 
 Both scale bounds must be set together, with the lower bound strictly below the
 upper bound. RA and Dec must also be set together. Leave hints unset for a blind
-solve. Downsampling is a source-extraction hint, not a resampling of the output.
+solve. No instrument-specific pointing keywords are required or read.
+Downsampling is a source-extraction hint, not a resampling of the output.
 The web timeout includes queue time; HTTP socket timeouts and the deadline are
 checked separately, and slow individual transfers can exceed the nominal wall
 clock deadline. A remote job may continue after a client timeout or cancellation.
 The web upload uses `requests` multipart encoding and buffers the image in RAM.
 The local solver CPU limit and subprocess timeout are set from the same parameter.
 Adjust Nyx scheduling memory to the image and indexes used (default 2048 MiB).
-Images are processed sequentially with the same hints; memory need not scale
+Images are processed sequentially; memory need not scale
 with the number of images. Overall runtime can scale with the number of images.
 Progress is reported over the entire collection.
 
@@ -270,10 +275,10 @@ git init
 git add .
 git commit -m "Initial Astrometry.net processing function"
 git branch -M main
-git tag v1.3.0
+git tag v1.4.0
 git remote add origin https://github.com/YOUR-ACCOUNT/nyx-pf-astrometry.git
 git push -u origin main
-git push origin v1.3.0
+git push origin v1.4.0
 ```
 
 ## References

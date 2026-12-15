@@ -63,6 +63,7 @@ def test_descriptor():
     assert descriptor['outputs']['images']['type'] == 'files'
     assert descriptor['parameters']['in_place']['default'] is False
     assert descriptor['parameters']['index_directory']['type'] == 'string'
+    assert 'use_header_position' not in descriptor['parameters']
     assert descriptor['network'] is True
     assert set(descriptor['inputs']) == {'images'}
 
@@ -117,6 +118,9 @@ def test_local_command(tmp_path, monkeypatch):
         assert command[command.index('--scale-low') + 1] == '1.0'
         assert command[command.index('--dec') + 1] == '-20.0'
         assert '--no-verify' in command
+        assert '--fits-image' in command
+        assert command[command.index('--wcs') + 1] == str(result)
+        assert command[command.index('--new-fits') + 1] == 'none'
         assert run.call_args.kwargs['timeout'] == 600
 
         (tmp_path / 'solved.flag').write_bytes(b'\x01')
@@ -470,7 +474,12 @@ def test_multi_hdu(tmp_path):
     science.header['A_ORDER'] = 2
     science.header['A_2_0'] = 0.01
 
-    afits.HDUList([afits.PrimaryHDU(), science, afits.ImageHDU(data + 1, name = 'MASK')]).writeto(source)
+    afits.HDUList([
+        afits.PrimaryHDU(), science,
+        afits.ImageHDU(data + 1, name = 'MASK'),
+        afits.ImageHDU(data + 2, name = 'DQ'),
+        afits.ImageHDU(data + 3, name = 'VARIANCE')
+    ]).writeto(source)
 
     image, index = fits.prepare_image(source, tmp_path, -1)
 
@@ -485,16 +494,30 @@ def test_multi_hdu(tmp_path):
 
     afits.writeto(result, data, transform.to_header())
     fits.check_solution(image, result)
+
+    # The local backend returns a header-only FITS WCS file.
+
+    afits.PrimaryHDU(header = transform.to_header()).writeto(result, overwrite = True)
     fits.merge_solution(source, result, output, index)
     fits.check_solution(source, output, index, index)
 
     with afits.open(output) as hdus:
 
-        assert len(hdus) == 3
+        assert len(hdus) == 5
         assert hdus[1].header['EXPTIME'] == 30.0
         assert 'CD1_1' not in hdus[1].header
         assert 'A_ORDER' not in hdus[1].header
         assert np.array_equal(hdus[2].data, data + 1)
+        assert hdus[1].header['WCSNAME'] == 'Astrometry.net'
+        assert awcs.WCS(hdus[1].header).has_celestial
+
+        for index in (2, 3, 4):
+
+            assert 'WCSNAME' not in hdus[index].header
+            assert 'CTYPE1' not in hdus[index].header
+
+        assert np.array_equal(hdus[3].data, data + 2)
+        assert np.array_equal(hdus[4].data, data + 3)
 
 ########################################################################################################################
 
@@ -519,5 +542,41 @@ def test_hdu_selection(tmp_path):
 
     with pytest.raises(ValueError, match = 'no suitable uncompressed 2D'):
         fits.check_image(source)
+
+########################################################################################################################
+
+def test_nonfinite_pixels(tmp_path):
+    """Sanitize only the temporary input; preserve original NaN and Inf pixels."""
+
+    afits = pytest.importorskip('astropy.io.fits')
+    np = pytest.importorskip('numpy')
+
+    source = tmp_path / 'science.fits'
+    data = np.array([[1., 3., np.nan], [5., np.inf, -np.inf]], dtype = np.float64)
+
+    afits.writeto(source, data)
+
+    image, index = fits.prepare_image(source, tmp_path, -1)
+    cleaned = afits.getdata(image)
+
+    assert index == 0
+    assert cleaned.dtype.kind == 'f' and cleaned.dtype.itemsize == 4
+    assert np.array_equal(cleaned, [[1., 3., 3.], [5., 3., 3.]])
+    assert np.array_equal(afits.getdata(source), data, equal_nan = True)
+
+########################################################################################################################
+
+@pytest.mark.parametrize('value, message', [(float('nan'), 'no finite'), (1.0, 'constant')])
+def test_unusable_image(tmp_path, value, message):
+    """Report unusable images before invoking the solver."""
+
+    afits = pytest.importorskip('astropy.io.fits')
+    np = pytest.importorskip('numpy')
+
+    source = tmp_path / 'science.fits'
+    afits.writeto(source, np.full((10, 10), value))
+
+    with pytest.raises(ValueError, match = message):
+        fits.prepare_image(source, tmp_path, -1)
 
 ########################################################################################################################

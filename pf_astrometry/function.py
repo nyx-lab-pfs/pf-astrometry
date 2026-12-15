@@ -23,7 +23,7 @@ class Astrometry(pf.ProcessingFunction):
     DESCRIPTOR = pf.Descriptor(
         id = 'astrometry',
         name = 'Astrometry.net',
-        version = '1.3.0',
+        version = '1.4.0',
         category = 'Astrometry',
         description = 'Determine the celestial WCS of one or more FITS images using Astrometry.net.',
         keywords = ['astrometry', 'plate solving', 'FITS', 'WCS'],
@@ -252,7 +252,7 @@ def _solve_image(source: pathlib.Path, output: pathlib.Path, api_key: str,
     with tempfile.TemporaryDirectory(prefix = 'astrometry-', dir = context.workdir.resolve()) as directory:
 
         workdir = pathlib.Path(directory)
-        result = workdir / 'solved.fits'
+        result = workdir / ('solution.wcs' if parameters['backend'] == 'local' else 'solved.fits')
         image, hdu = fits.prepare_image(source, workdir, parameters['image_hdu'])
 
         progress(5.0, f'Input validated (HDU {hdu})')
@@ -271,7 +271,9 @@ def _solve_image(source: pathlib.Path, output: pathlib.Path, api_key: str,
 
         progress(90.0, 'Validating celestial WCS and image pixels')
 
-        fits.check_solution(image, result)
+        if parameters['backend'] == 'web':
+
+            fits.check_solution(image, result)
 
         with tempfile.NamedTemporaryFile(dir = output.parent, suffix = '.fits', delete = False) as stream:
 
