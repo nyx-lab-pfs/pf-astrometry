@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 ########################################################################################################################
 
+import math
 import pathlib
 import re
 import shutil
@@ -84,6 +85,39 @@ def prepare_image(source: pathlib.Path, workdir: pathlib.Path, hdu: int) -> tupl
     fits.writeto(image, data)
 
     return image, index
+
+########################################################################################################################
+
+def read_position(source: pathlib.Path, hdu: int, ra_keyword: str, dec_keyword: str) -> tuple[float, float]:
+    """Read a pointing in degrees from the selected image or primary FITS header."""
+
+    import astropy.io.fits as fits
+
+    with fits.open(source, memmap = False) as hdus:
+
+        header = hdus[hdu].header
+
+        if ra_keyword not in header or dec_keyword not in header:
+
+            header = hdus[0].header
+
+        if ra_keyword not in header or dec_keyword not in header:
+            raise ValueError(f'{source.name}: missing pointing keywords {ra_keyword!r}, {dec_keyword!r} '
+                             f'in HDU {hdu} or primary header')
+
+        try:
+
+            ra = float(header[ra_keyword])
+            dec = float(header[dec_keyword])
+
+        except (TypeError, ValueError, OverflowError):
+
+            raise ValueError(f'{source.name}: pointing keywords must contain numeric values in degrees') from None
+
+    if not math.isfinite(ra) or not math.isfinite(dec) or not 0.0 <= ra <= 360.0 or not -90.0 <= dec <= 90.0:
+        raise ValueError(f'{source.name}: invalid pointing RA={ra}, Dec={dec} in degrees')
+
+    return ra % 360.0, dec
 
 ########################################################################################################################
 

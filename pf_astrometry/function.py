@@ -23,7 +23,7 @@ class Astrometry(pf.ProcessingFunction):
     DESCRIPTOR = pf.Descriptor(
         id = 'astrometry',
         name = 'Astrometry.net',
-        version = '1.4.0',
+        version = '1.5.0',
         category = 'Astrometry',
         description = 'Determine the celestial WCS of one or more FITS images using Astrometry.net.',
         keywords = ['astrometry', 'plate solving', 'FITS', 'WCS'],
@@ -83,16 +83,19 @@ class Astrometry(pf.ProcessingFunction):
             ),
             'scale_min': pf.Parameter(
                 type = 'float',
-                label = 'Minimum pixel scale',
+                label = 'Pixel scale min',
                 unit = 'arcsec/pixel',
-                description = 'Leave unset for a blind search.',
+                description = 'Lower pixel scale bound; leave both bounds empty for a blind scale search.',
+                default = None,
                 required = False,
                 min = 0.000001
             ),
             'scale_max': pf.Parameter(
                 type = 'float',
-                label = 'Maximum pixel scale',
+                label = 'Pixel scale max',
                 unit = 'arcsec/pixel',
+                description = 'Upper pixel scale bound; leave both bounds empty for a blind scale search.',
+                default = None,
                 required = False,
                 min = 0.000001
             ),
@@ -111,6 +114,20 @@ class Astrometry(pf.ProcessingFunction):
                 required = False,
                 min = -90.0,
                 max = 90.0
+            ),
+            'center_ra_keyword': pf.Parameter(
+                type = 'string',
+                label = 'RA header keyword',
+                description = 'Optional FITS keyword containing approximate RA in degrees.',
+                default = '',
+                required = False
+            ),
+            'center_dec_keyword': pf.Parameter(
+                type = 'string',
+                label = 'Dec header keyword',
+                description = 'Optional FITS keyword containing approximate Dec in degrees.',
+                default = '',
+                required = False
             ),
             'radius': pf.Parameter(
                 type = 'float',
@@ -238,7 +255,7 @@ def _solve_image(source: pathlib.Path, output: pathlib.Path, api_key: str,
                  context: pf.Context, index: int, count: int) -> None:
     """Solve and validate one FITS image, then atomically publish it."""
 
-    parameters = context.parameters
+    parameters = dict(context.parameters)
 
     def progress(percent: float, message: str = '') -> None:
         """Map per-image solver progress onto collection progress."""
@@ -256,6 +273,20 @@ def _solve_image(source: pathlib.Path, output: pathlib.Path, api_key: str,
         image, hdu = fits.prepare_image(source, workdir, parameters['image_hdu'])
 
         progress(5.0, f'Input validated (HDU {hdu})')
+
+        ra_keyword = (parameters['center_ra_keyword'] or '').strip()
+        dec_keyword = (parameters['center_dec_keyword'] or '').strip()
+
+        if ra_keyword and dec_keyword:
+
+            parameters['center_ra'], parameters['center_dec'] = fits.read_position(
+                source, hdu, ra_keyword, dec_keyword
+            )
+
+        if parameters['center_ra'] is not None:
+
+            context.logger.info(f'{source.name}: search center RA={parameters["center_ra"]:.8f} deg, '
+                                f'Dec={parameters["center_dec"]:.8f} deg, radius={parameters["radius"]} deg')
 
         if parameters['backend'] == 'local':
 
@@ -313,6 +344,8 @@ def _check_parameters(parameters: dict) -> None:
     upper = parameters['scale_max']
     ra = parameters['center_ra']
     dec = parameters['center_dec']
+    ra_keyword = (parameters['center_ra_keyword'] or '').strip()
+    dec_keyword = (parameters['center_dec_keyword'] or '').strip()
 
     if (lower is None) != (upper is None):
         raise ValueError('Provide both scale_min and scale_max, or neither')
@@ -320,7 +353,10 @@ def _check_parameters(parameters: dict) -> None:
     if lower is not None and lower >= upper:
         raise ValueError('scale_min must be smaller than scale_max')
 
-    if (ra is None) != (dec is None):
+    if bool(ra_keyword) != bool(dec_keyword):
+        raise ValueError('Provide both center_ra_keyword and center_dec_keyword, or neither')
+
+    if not ra_keyword and (ra is None) != (dec is None):
         raise ValueError('Provide both center_ra and center_dec, or neither')
 
 ########################################################################################################################

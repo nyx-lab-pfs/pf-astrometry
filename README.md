@@ -28,7 +28,7 @@ No SDK patch is required. If the SDK is installed from a local checkout, configu
 `sdk_path` to the matching SDK source as usual.
 Python 3.12 or later is required.
 
-1. Publish the contents of this repository to GitHub and create a `v1.4.0` tag.
+1. Publish the contents of this repository to GitHub and create a `v1.5.0` tag.
 2. Register the Git repository in Nyx Pipeline using its HTTPS URL and tag
    (or a pinned commit), then install the revision.
 3. Add the `Astrometry.net` PF to a graph, bind one or more input images, select a backend
@@ -131,13 +131,24 @@ independent astrometric accuracy test.
 | `scale_max` | `null` | Upper pixel scale bound, arcsec/pixel |
 | `center_ra` | `null` | Approximate field center RA, degrees |
 | `center_dec` | `null` | Approximate field center Dec, degrees |
+| `center_ra_keyword` | `""` | Optional FITS keyword for approximate RA, degrees |
+| `center_dec_keyword` | `""` | Optional FITS keyword for approximate Dec, degrees |
 | `radius` | `5.0` | Search radius, degrees, when a center is supplied |
 | `downsample` | `1` | Source extraction downsampling factor (1–16) |
 | `timeout` | `600` | Solver timeout per image in seconds (10–7200) |
 
 Both scale bounds must be set together, with the lower bound strictly below the
 upper bound. RA and Dec must also be set together. Leave hints unset for a blind
-solve. No instrument-specific pointing keywords are required or read.
+solve. No instrument-specific pointing keywords are hardcoded.
+
+If both header keywords are configured, their numeric values in degrees override
+fixed RA and Dec for each image, using the selected image HDU first and then the
+primary HDU if the pair is not present. Both keywords must be present in the same
+header. Missing or invalid values raise an explicit error rather than silently
+performing a blind solve. Empty keywords preserve the fixed-coordinate or blind
+search behavior. Sexagesimal strings are not interpreted; provide degrees.
+For example, set `center_ra_keyword = SCIRA_D` and `center_dec_keyword = SCIDE_D`
+if those are the pointing keywords in your files.
 Downsampling is a source-extraction hint, not a resampling of the output.
 The web timeout includes queue time; HTTP socket timeouts and the deadline are
 checked separately, and slow individual transfers can exceed the nominal wall
@@ -275,10 +286,10 @@ git init
 git add .
 git commit -m "Initial Astrometry.net processing function"
 git branch -M main
-git tag v1.4.0
+git tag v1.5.0
 git remote add origin https://github.com/YOUR-ACCOUNT/nyx-pf-astrometry.git
 git push -u origin main
-git push origin v1.4.0
+git push origin v1.5.0
 ```
 
 ## References

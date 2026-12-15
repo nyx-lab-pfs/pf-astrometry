@@ -64,6 +64,18 @@ def test_descriptor():
     assert descriptor['parameters']['in_place']['default'] is False
     assert descriptor['parameters']['index_directory']['type'] == 'string'
     assert 'use_header_position' not in descriptor['parameters']
+
+    for name in ('scale_min', 'scale_max'):
+
+        assert descriptor['parameters'][name]['type'] == 'float'
+        assert descriptor['parameters'][name]['required'] is False
+        assert descriptor['parameters'][name].get('default') is None
+
+    for name in ('center_ra_keyword', 'center_dec_keyword'):
+
+        assert descriptor['parameters'][name]['type'] == 'string'
+        assert descriptor['parameters'][name]['required'] is False
+        assert descriptor['parameters'][name]['default'] == ''
     assert descriptor['network'] is True
     assert set(descriptor['inputs']) == {'images'}
 
@@ -72,7 +84,9 @@ def test_descriptor():
 @pytest.mark.parametrize('values', [
     {'scale_min': 1.0},
     {'scale_min': 2.0, 'scale_max': 1.0},
-    {'center_dec': 12.0}
+    {'center_dec': 12.0},
+    {'center_ra_keyword': 'RA'},
+    {'center_dec_keyword': 'DEC'}
 ])
 def test_invalid_hints(values):
     """Reject partially specified and reversed hints."""
@@ -578,5 +592,101 @@ def test_unusable_image(tmp_path, value, message):
 
     with pytest.raises(ValueError, match = message):
         fits.prepare_image(source, tmp_path, -1)
+
+########################################################################################################################
+
+@pytest.mark.parametrize('backend', ['local', 'web'])
+def test_per_image_pointing(tmp_path, monkeypatch, backend):
+    """Resolve header hints independently per image without mutating the context."""
+
+    monkeypatch.setenv('ASTROMETRY_API_KEY', 'test-key')
+
+    source = tmp_path / 'input'
+    output = tmp_path / 'output'
+    _collection(source, ['first.fits', 'second.fits'])
+
+    context = pf.Context(
+        config = {
+            'schema_version': 1,
+            'inputs': {'images': str(source)},
+            'outputs': {'images': str(output)},
+            'parameters': {
+                'backend': backend,
+                'center_ra': 10.0, 'center_dec': 20.0,
+                'center_ra_keyword': 'RA', 'center_dec_keyword': 'DEC',
+                'scale_min': 0.42, 'scale_max': 0.52
+            }
+        },
+        descriptor = function.Astrometry.DESCRIPTOR,
+        workdir = tmp_path,
+        logger = logging.getLogger(__name__),
+        threads = 1
+    )
+
+    with mock.patch.object(fits, 'prepare_image', side_effect = lambda source, *args: (source, 0)), \
+         mock.patch.object(fits, 'read_position', side_effect = [(30.0, -10.0), (40.0, -20.0)]) as read, \
+         mock.patch.object(fits, 'merge_solution', side_effect = lambda source, result, output, hdu: shutil.copyfile(result, output)), \
+         mock.patch.object(fits, 'check_solution'), \
+         mock.patch.object(local if backend == 'local' else web, 'solve') as solve:
+
+        solve.side_effect = lambda source, result, *args: result.write_bytes(b'FITS')
+
+        function.Astrometry().process(context)
+
+        assert read.call_count == 2
+        assert solve.call_count == 2
+
+        for call, position in zip(solve.call_args_list, [(30.0, -10.0), (40.0, -20.0)]):
+
+            parameters = call.args[3]
+
+            assert (parameters['center_ra'], parameters['center_dec']) == position
+            assert (parameters['scale_min'], parameters['scale_max']) == (0.42, 0.52)
+
+        assert context.parameters['center_ra'] == 10.0
+        assert context.parameters['center_dec'] == 20.0
+
+########################################################################################################################
+
+@pytest.mark.parametrize('extension', [False, True])
+def test_header_pointing(tmp_path, extension):
+    """Read a complete pair from the selected header, or from the primary header."""
+
+    afits = pytest.importorskip('astropy.io.fits')
+    source = tmp_path / 'pointing.fits'
+    primary = afits.PrimaryHDU()
+    science = afits.ImageHDU(name = 'SCI')
+
+    primary.header['RA'] = 40.0
+    primary.header['DEC'] = -5.0
+
+    if extension:
+
+        science.header['RA'] = 70.0
+        science.header['DEC'] = 15.0
+
+    afits.HDUList([primary, science]).writeto(source)
+
+    assert fits.read_position(source, 1, 'RA', 'DEC') == ((70.0, 15.0) if extension else (40.0, -5.0))
+
+    with pytest.raises(ValueError, match = 'missing pointing keywords'):
+        fits.read_position(source, 1, 'RA', 'UNKNOWN')
+
+########################################################################################################################
+
+@pytest.mark.parametrize('ra, dec', [('invalid', 1.0), (15.0, 91.0), (-1.0, 1.0), ('NaN', 1.0)])
+def test_invalid_header_pointing(tmp_path, ra, dec):
+    """Reject nonnumeric and out-of-range values before starting the solver."""
+
+    afits = pytest.importorskip('astropy.io.fits')
+    source = tmp_path / 'pointing.fits'
+    primary = afits.PrimaryHDU()
+
+    primary.header['RA'] = ra
+    primary.header['DEC'] = dec
+    primary.writeto(source)
+
+    with pytest.raises(ValueError, match = 'pointing'):
+        fits.read_position(source, 0, 'RA', 'DEC')
 
 ########################################################################################################################
