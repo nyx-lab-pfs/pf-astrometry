@@ -4,6 +4,7 @@
 import json
 import logging
 import pathlib
+import shutil
 import subprocess
 import sys
 import time
@@ -160,7 +161,8 @@ def test_environment_key(tmp_path, monkeypatch, backend, key):
 
     monkeypatch.setenv('ASTROMETRY_API_KEY', 'unexpected-key')
 
-    with mock.patch.object(fits, 'check_image'), mock.patch.object(fits, 'check_solution'), \
+    with mock.patch.object(fits, 'prepare_image', side_effect = lambda source, *args: (source, 0)), \
+         mock.patch.object(fits, 'merge_solution', side_effect = lambda source, result, output, hdu: shutil.copyfile(result, output)), mock.patch.object(fits, 'check_solution'), \
          mock.patch.object(web, 'solve') as web_solve, mock.patch.object(local, 'solve') as local_solve:
 
         if backend == 'web' and (key is None or not key.strip()):
@@ -312,7 +314,8 @@ def test_output_mode(tmp_path, in_place, managed, same_path, success):
 
     context = pf.Context(config, function.Astrometry.DESCRIPTOR, tmp_path, logging.getLogger(__name__), 1)
 
-    with mock.patch.object(fits, 'check_image'), mock.patch.object(fits, 'check_solution'), \
+    with mock.patch.object(fits, 'prepare_image', side_effect = lambda source, *args: (source, 0)), \
+         mock.patch.object(fits, 'merge_solution', side_effect = lambda source, result, output, hdu: shutil.copyfile(result, output)), mock.patch.object(fits, 'check_solution'), \
          mock.patch.object(local, 'solve') as solver:
 
         solver.side_effect = lambda source, result, *args: result.write_bytes(b'solved')
@@ -349,7 +352,8 @@ def test_failed_in_place(tmp_path):
 
     context = pf.Context(config, function.Astrometry.DESCRIPTOR, tmp_path, logging.getLogger(__name__), 1)
 
-    with mock.patch.object(fits, 'check_image'), \
+    with mock.patch.object(fits, 'prepare_image', side_effect = lambda source, *args: (source, 0)), \
+         mock.patch.object(fits, 'merge_solution', side_effect = lambda source, result, output, hdu: shutil.copyfile(result, output)), \
          mock.patch.object(fits, 'check_solution', side_effect = RuntimeError('Invalid WCS')), \
          mock.patch.object(local, 'solve') as solver:
 
@@ -391,7 +395,8 @@ def test_batch(tmp_path, references, count):
 
         result.write_bytes(image.parent.name.encode())
 
-    with mock.patch.object(fits, 'check_image'), mock.patch.object(fits, 'check_solution'), \
+    with mock.patch.object(fits, 'prepare_image', side_effect = lambda source, *args: (source, 0)), \
+         mock.patch.object(fits, 'merge_solution', side_effect = lambda source, result, output, hdu: shutil.copyfile(result, output)), mock.patch.object(fits, 'check_solution'), \
          mock.patch.object(local, 'solve', side_effect = solve) as solver, \
          mock.patch.object(context, 'progress') as progress:
 
@@ -433,7 +438,8 @@ def test_batch_failure(tmp_path, in_place):
 
         result.write_bytes(b'solved')
 
-    with mock.patch.object(fits, 'check_image'), mock.patch.object(fits, 'check_solution'), \
+    with mock.patch.object(fits, 'prepare_image', side_effect = lambda source, *args: (source, 0)), \
+         mock.patch.object(fits, 'merge_solution', side_effect = lambda source, result, output, hdu: shutil.copyfile(result, output)), mock.patch.object(fits, 'check_solution'), \
          mock.patch.object(local, 'solve', side_effect = solve):
 
         with pytest.raises(RuntimeError, match = 'No solution'):
@@ -443,5 +449,75 @@ def test_batch_failure(tmp_path, in_place):
     assert (source / 'second.fits').read_bytes() == b'original'
     assert output.exists() == in_place
     assert not list(tmp_path.glob('.astrometry-*'))
+
+########################################################################################################################
+
+def test_multi_hdu(tmp_path):
+    """Solve a science extension without altering other HDUs or scaled pixels."""
+
+    afits = pytest.importorskip('astropy.io.fits')
+    awcs = pytest.importorskip('astropy.wcs')
+    np = pytest.importorskip('numpy')
+
+    source = tmp_path / 'original.fits'
+    result = tmp_path / 'solved.fits'
+    output = tmp_path / 'output.fits'
+    data = np.arange(100, dtype = np.uint16).reshape(10, 10)
+
+    science = afits.ImageHDU(data, name = 'SCI')
+    science.header['EXPTIME'] = 30.0
+    science.header['CD1_1'] = 0.1
+    science.header['A_ORDER'] = 2
+    science.header['A_2_0'] = 0.01
+
+    afits.HDUList([afits.PrimaryHDU(), science, afits.ImageHDU(data + 1, name = 'MASK')]).writeto(source)
+
+    image, index = fits.prepare_image(source, tmp_path, -1)
+
+    assert index == 1
+    assert fits.check_image(source, 2) == 2
+
+    transform = awcs.WCS(naxis = 2)
+    transform.wcs.crpix = [5.0, 5.0]
+    transform.wcs.crval = [30.0, 10.0]
+    transform.wcs.cdelt = [-0.001, 0.001]
+    transform.wcs.ctype = ['RA---TAN', 'DEC--TAN']
+
+    afits.writeto(result, data, transform.to_header())
+    fits.check_solution(image, result)
+    fits.merge_solution(source, result, output, index)
+    fits.check_solution(source, output, index, index)
+
+    with afits.open(output) as hdus:
+
+        assert len(hdus) == 3
+        assert hdus[1].header['EXPTIME'] == 30.0
+        assert 'CD1_1' not in hdus[1].header
+        assert 'A_ORDER' not in hdus[1].header
+        assert np.array_equal(hdus[2].data, data + 1)
+
+########################################################################################################################
+
+def test_hdu_selection(tmp_path):
+    """Prefer the primary HDU and reject ambiguous selections and cubes."""
+
+    afits = pytest.importorskip('astropy.io.fits')
+    np = pytest.importorskip('numpy')
+
+    source = tmp_path / 'input.fits'
+    data = np.zeros((10, 10), dtype = np.int16)
+
+    afits.HDUList([afits.PrimaryHDU(data), afits.ImageHDU(data)]).writeto(source)
+    assert fits.check_image(source) == 0
+
+    afits.HDUList([afits.PrimaryHDU(), afits.ImageHDU(data), afits.ImageHDU(data)]).writeto(source, overwrite = True)
+
+    with pytest.raises(ValueError, match = 'multiple 2D'):
+        fits.check_image(source)
+
+    afits.writeto(source, np.zeros((2, 10, 10)), overwrite = True)
+
+    with pytest.raises(ValueError, match = 'no suitable uncompressed 2D'):
+        fits.check_image(source)
 
 ########################################################################################################################

@@ -23,7 +23,7 @@ class Astrometry(pf.ProcessingFunction):
     DESCRIPTOR = pf.Descriptor(
         id = 'astrometry',
         name = 'Astrometry.net',
-        version = '1.2.0',
+        version = '1.3.0',
         category = 'Astrometry',
         description = 'Determine the celestial WCS of one or more FITS images using Astrometry.net.',
         keywords = ['astrometry', 'plate solving', 'FITS', 'WCS'],
@@ -34,7 +34,7 @@ class Astrometry(pf.ProcessingFunction):
             'images': pf.Slot(
                 type = 'files',
                 label = 'Input images',
-                description = 'One or more two-dimensional FITS images in the primary HDU.',
+                description = 'One or more FITS files containing a two-dimensional image.',
                 min_items = 1,
                 extensions = ['.fits', '.fit', '.fts']
             )
@@ -54,6 +54,14 @@ class Astrometry(pf.ProcessingFunction):
                 label = 'In place',
                 description = 'Replace each original FITS after validation (standalone only).',
                 default = False
+            ),
+            'image_hdu': pf.Parameter(
+                type = 'int',
+                label = 'Image HDU',
+                description = 'Image HDU index; -1 selects automatically.',
+                default = -1,
+                min = -1,
+                step = 1
             ),
             'index_directory': pf.Parameter(
                 type = 'string',
@@ -241,22 +249,21 @@ def _solve_image(source: pathlib.Path, output: pathlib.Path, api_key: str,
     # VALIDATE AND SOLVE                                                                                               #
     ####################################################################################################################
 
-    fits.check_image(source)
-
-    progress(5.0, 'Input validated')
-
     with tempfile.TemporaryDirectory(prefix = 'astrometry-', dir = context.workdir.resolve()) as directory:
 
         workdir = pathlib.Path(directory)
         result = workdir / 'solved.fits'
+        image, hdu = fits.prepare_image(source, workdir, parameters['image_hdu'])
+
+        progress(5.0, f'Input validated (HDU {hdu})')
 
         if parameters['backend'] == 'local':
 
-            local.solve(source, result, workdir, parameters, context, progress)
+            local.solve(image, result, workdir, parameters, context, progress)
 
         else:
 
-            web.solve(source, result, api_key, parameters, context, progress)
+            web.solve(image, result, api_key, parameters, context, progress)
 
         ################################################################################################################
         # VALIDATE AND PUBLISH THE SOLVED IMAGE                                                                         #
@@ -264,7 +271,7 @@ def _solve_image(source: pathlib.Path, output: pathlib.Path, api_key: str,
 
         progress(90.0, 'Validating celestial WCS and image pixels')
 
-        fits.check_solution(source, result)
+        fits.check_solution(image, result)
 
         with tempfile.NamedTemporaryFile(dir = output.parent, suffix = '.fits', delete = False) as stream:
 
@@ -272,7 +279,8 @@ def _solve_image(source: pathlib.Path, output: pathlib.Path, api_key: str,
 
         try:
 
-            shutil.copyfile(result, temporary)
+            fits.merge_solution(source, result, temporary, hdu)
+            fits.check_solution(source, temporary, hdu, hdu)
             shutil.copymode(source, temporary)
 
             os.replace(temporary, output)

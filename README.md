@@ -16,7 +16,7 @@ calibration.
 
 For a self-hosted Nova instance, select `web` and set `server_url` to its base URL
 (e.g. `http://127.0.0.1:8000`). For a completely offline installation, select
-`local`. The web backend sends the original FITS to the selected server and
+`local`. The web backend sends only the selected image pixels as a temporary FITS to the selected server and
 requests non-public visibility and no reuse permissions. This is not a guarantee
 of confidentiality or deletion; use the local backend for sensitive images.
 
@@ -28,7 +28,7 @@ No SDK patch is required. If the SDK is installed from a local checkout, configu
 `sdk_path` to the matching SDK source as usual.
 Python 3.12 or later is required.
 
-1. Publish the contents of this repository to GitHub and create a `v1.2.0` tag.
+1. Publish the contents of this repository to GitHub and create a `v1.3.0` tag.
 2. Register the Git repository in Nyx Pipeline using its HTTPS URL and tag
    (or a pinned commit), then install the revision.
 3. Add the `Astrometry.net` PF to a graph, bind one or more input images, select a backend
@@ -103,21 +103,23 @@ The output contains exactly one solved image per input, in the same order.
 Original basenames are retained, including duplicates, using distinct numbered
 subdirectories. The result is a schema-version-1 collection with `manifest.json`.
 
-Each member must be a single-HDU, two-dimensional FITS image. FITS cubes,
-mosaics with multiple HDUs and compressed FITS are outside this contract.
-The original images are never modified in copy mode.
-The calibrated
-FITS is the native Astrometry.net output, including its WCS (TAN/SIP when the
-solver returns it). Non-WCS header metadata is handled by Astrometry.net; exact
-header-card preservation is not guaranteed. The PF verifies pixel equality,
-image dimensions, celestial WCS, and finite sky coordinates at the center and
-corners. These checks do not constitute an independent astrometric accuracy test.
+Each member must contain an ordinary two-dimensional image HDU. By default the
+primary image is preferred, then a unique SCI extension, then the only suitable
+image extension. If ambiguous, set `image_hdu` to its zero-based index. Cubes
+and compressed image HDUs are not supported. Only the selected image is solved;
+other HDUs are retained, not calibrated. Both backends receive an extracted
+single-image FITS. The new primary WCS (including SIP when supplied) is merged
+into a copy of the original FITS, retaining other extensions and non-WCS cards.
+Existing checksums in the selected HDU are updated. The PF validates the pixels
+and the celestial WCS before publication. These checks do not constitute an
+independent astrometric accuracy test.
 
 ## Parameters
 
 | Parameter | Default | Description |
 | --- | --- | --- |
 | `in_place` | `false` | Replace input only in standalone mode; see below |
+| `image_hdu` | `-1` | Image HDU index; -1 selects automatically |
 | `index_directory` | `""` | Optional local index directory |
 | `backend` | `local` | `local` or `web` |
 | `server_url` | `https://nova.astrometry.net` | Base URL for the web backend |
@@ -153,8 +155,7 @@ Progress is reported over the entire collection.
   and validated in a private directory before being atomically replaced. Failed
   solving or validation leaves that image intact; successfully replaced earlier
   images are not rolled back if a later image fails. Reference collections and
-  shared hard links are rejected in this mode. The replacement uses the native
-  solved FITS, so exact preservation of non-WCS cards is not guaranteed.
+  shared hard links are rejected in this mode. The replacement preserves the original HDUs and updates the selected WCS.
 
 Nyx Pipeline 0.2.51 assigns a separate staging output to each task and treats
 inputs as immutable, including when sandboxing is disabled. Managed runs reject
@@ -269,10 +270,10 @@ git init
 git add .
 git commit -m "Initial Astrometry.net processing function"
 git branch -M main
-git tag v1.2.0
+git tag v1.3.0
 git remote add origin https://github.com/YOUR-ACCOUNT/nyx-pf-astrometry.git
 git push -u origin main
-git push origin v1.2.0
+git push origin v1.3.0
 ```
 
 ## References

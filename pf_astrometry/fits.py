@@ -2,31 +2,109 @@
 ########################################################################################################################
 
 import pathlib
+import re
+import shutil
 
 ########################################################################################################################
 
-def check_image(path: pathlib.Path) -> None:
-    """Require an ordinary two-dimensional single-HDU FITS image.
-
-    Parameters
-    ----------
-    path : pathlib.Path
-        Input FITS file. Multi-extension images and cubes are not supported.
-    """
+def check_image(path: pathlib.Path, hdu: int = -1) -> int:
+    """Select a two-dimensional image HDU, preferring the primary image and then SCI."""
 
     import astropy.io.fits as fits
 
     with fits.open(path, memmap = False) as hdus:
 
-        if len(hdus) != 1 or hdus[0].header.get('NAXIS') != 2 or hdus[0].data is None:
-            raise ValueError('Expected a single-HDU, two-dimensional FITS image')
+        candidates = [index for index, image in enumerate(hdus)
+                      if isinstance(image, (fits.PrimaryHDU, fits.ImageHDU))
+                      and not isinstance(image, fits.CompImageHDU)
+                      and image.header.get('NAXIS') == 2
+                      and min(image.header.get('NAXIS1', 0), image.header.get('NAXIS2', 0)) >= 2]
 
-        if min(hdus[0].data.shape) < 2:
-            raise ValueError('Input image is too small')
+        if hdu >= 0:
+
+            if hdu in candidates:
+                return hdu
+
+        else:
+
+            if 0 in candidates:
+                return 0
+
+            science = [index for index in candidates if hdus[index].name.upper() == 'SCI']
+
+            if len(science) == 1:
+                return science[0]
+
+            if len(candidates) == 1:
+                return candidates[0]
+
+            if candidates:
+                raise ValueError(f'{path.name}: multiple 2D image HDUs {candidates}; select image_hdu explicitly')
+
+        details = ', '.join(f'{index}:{image.name} NAXIS={image.header.get("NAXIS", "?")} '
+                            f'shape={image.shape}' if hasattr(image, 'shape') else f'{index}:{image.name}'
+                            for index, image in enumerate(hdus))
+
+        raise ValueError(f'{path.name}: no suitable uncompressed 2D image for HDU {hdu}; {details}')
 
 ########################################################################################################################
 
-def check_solution(source: pathlib.Path, result: pathlib.Path) -> None:
+def prepare_image(source: pathlib.Path, workdir: pathlib.Path, hdu: int) -> tuple[pathlib.Path, int]:
+    """Extract the selected image into a simple FITS for either solver."""
+
+    import astropy.io.fits as fits
+
+    index = check_image(source, hdu)
+    image = workdir / 'input.fits'
+
+    with fits.open(source, memmap = False) as hdus:
+
+        fits.writeto(image, hdus[index].data)
+
+    return image, index
+
+########################################################################################################################
+
+def merge_solution(source: pathlib.Path, result: pathlib.Path, output: pathlib.Path, hdu: int) -> None:
+    """Copy the original FITS and replace only the selected HDU's primary WCS."""
+
+    import astropy.io.fits as fits
+    import astropy.wcs as wcs
+
+    with fits.open(result, memmap = False) as hdus:
+
+        transform = wcs.WCS(hdus[0].header)
+        header = transform.to_header(relax = True)
+
+    shutil.copyfile(source, output)
+
+    ####################################################################################################################
+    # REPLACE THE OLD WCS WITHOUT RESCALING THE ORIGINAL PIXELS                                                         #
+    ####################################################################################################################
+
+    pattern = re.compile(r'(?:WCSAXES|WCSNAME|RADESYS|RADECSYS|EQUINOX|LONPOLE|LATPOLE|'
+                         r'(?:CRPIX|CRVAL|CTYPE|CUNIT|CDELT|CROTA|CNAME|CRDER|CSYER)\d+|'
+                         r'(?:PC|CD|PV|PS)\d+_\d+|(?:A|B|AP|BP)_(?:ORDER|DMAX|\d+_\d+)|'
+                         r'(?:CPDIS|CQDIS|CPERR|CQERR|D2IMDIS|D2IMERR)\d+|(?:DP|DQ|D2IM)\d+(?:\..*)?)')
+
+    with fits.open(output, mode = 'update', memmap = False, do_not_scale_image_data = True) as hdus:
+
+        image = hdus[hdu]
+
+        for key in list(image.header):
+
+            if pattern.fullmatch(key) and key in image.header:
+                del image.header[key]
+
+        image.header.update(header)
+
+        if 'CHECKSUM' in image.header or 'DATASUM' in image.header:
+            image.add_checksum()
+
+########################################################################################################################
+
+def check_solution(source: pathlib.Path, result: pathlib.Path,
+                   source_hdu: int = 0, result_hdu: int = 0) -> None:
     """Verify that the solved FITS contains a valid WCS and unchanged pixel values.
 
     Parameters
@@ -49,12 +127,12 @@ def check_solution(source: pathlib.Path, result: pathlib.Path) -> None:
     # VALIDATE IMAGE DATA                                                                                              #
     ####################################################################################################################
 
-    check_image(result)
+    check_image(result, result_hdu)
 
     with fits.open(source, memmap = False) as original, fits.open(result, memmap = False) as solved:
 
-        before = original[0].data
-        after = solved[0].data
+        before = original[source_hdu].data
+        after = solved[result_hdu].data
 
         if before.shape != after.shape or not np.array_equal(before, after, equal_nan = True):
             raise RuntimeError('Solved FITS does not preserve the original image pixels')
@@ -63,7 +141,7 @@ def check_solution(source: pathlib.Path, result: pathlib.Path) -> None:
         # VALIDATE CELESTIAL WCS                                                                                       #
         ################################################################################################################
 
-        transform = wcs.WCS(solved[0].header)
+        transform = wcs.WCS(solved[result_hdu].header)
 
         if not transform.has_celestial or transform.pixel_n_dim != 2 or transform.world_n_dim != 2:
             raise RuntimeError('Solved FITS has no two-dimensional celestial WCS')
