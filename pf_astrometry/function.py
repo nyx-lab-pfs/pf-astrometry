@@ -23,7 +23,7 @@ class Astrometry(pf.ProcessingFunction):
     DESCRIPTOR = pf.Descriptor(
         id = 'astrometry',
         name = 'Astrometry.net',
-        version = '1.5.0',
+        version = '1.5.1',
         category = 'Astrometry',
         description = 'Determine the celestial WCS of one or more FITS images using Astrometry.net.',
         keywords = ['astrometry', 'plate solving', 'FITS', 'WCS'],
@@ -229,12 +229,30 @@ class Astrometry(pf.ProcessingFunction):
             with tempfile.TemporaryDirectory(prefix = '.astrometry-', dir = output.parent) as directory:
 
                 staging = pathlib.Path(directory) / 'collection'
+                payload = staging / 'files'
+                payload.mkdir(parents = True)
+
                 products = []
+                reserved = {image.name for image in images}
+                used = set()
 
                 for index, image in enumerate(images):
 
-                    destination = staging / 'files' / f'{index:08d}' / image.name
-                    destination.parent.mkdir(parents = True)
+                    name = image.name
+                    suffix = 1
+
+                    if name in used:
+
+                        name = f'{image.stem}_{suffix}{image.suffix}'
+
+                        while name in reserved or name in used:
+
+                            suffix += 1
+                            name = f'{image.stem}_{suffix}{image.suffix}'
+
+                    used.add(name)
+
+                    destination = payload / name
 
                     _solve_image(image, destination, api_key, context, index, count)
 

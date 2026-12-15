@@ -28,7 +28,7 @@ No SDK patch is required. If the SDK is installed from a local checkout, configu
 `sdk_path` to the matching SDK source as usual.
 Python 3.12 or later is required.
 
-1. Publish the contents of this repository to GitHub and create a `v1.5.0` tag.
+1. Publish the contents of this repository to GitHub and create a `v1.5.1` tag.
 2. Register the Git repository in Nyx Pipeline using its HTTPS URL and tag
    (or a pinned commit), then install the revision.
 3. Add the `Astrometry.net` PF to a graph, bind one or more input images, select a backend
@@ -100,8 +100,10 @@ single image is a collection with one member; no second slot or mode switch
 is needed. File Glob outputs can be connected directly. A scalar `file` port
 is not interchangeable with a `files` port in Nyx Pipeline 0.2.51.
 The output contains exactly one solved image per input, in the same order.
-Original basenames are retained, including duplicates, using distinct numbered
-subdirectories. The result is a schema-version-1 collection with `manifest.json`.
+Images are stored directly in `files/`. Original basenames are retained whenever
+possible; duplicate names receive numeric suffixes (`image_1.fits`, etc.), without
+colliding with existing input basenames. The result is a schema-version-1
+collection with `manifest.json`.
 
 Each member must contain an ordinary two-dimensional image HDU. By default the
 primary image is preferred, then a unique SCI extension, then the only suitable
@@ -286,10 +288,10 @@ git init
 git add .
 git commit -m "Initial Astrometry.net processing function"
 git branch -M main
-git tag v1.5.0
+git tag v1.5.1
 git remote add origin https://github.com/YOUR-ACCOUNT/nyx-pf-astrometry.git
 git push -u origin main
-git push origin v1.5.0
+git push origin v1.5.1
 ```
 
 ## References

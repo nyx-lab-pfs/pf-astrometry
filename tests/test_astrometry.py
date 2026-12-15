@@ -385,13 +385,19 @@ def test_failed_in_place(tmp_path):
 ########################################################################################################################
 
 @pytest.mark.parametrize('references', [False, True])
-@pytest.mark.parametrize('count', [1, 3])
-def test_batch(tmp_path, references, count):
+@pytest.mark.parametrize('basenames, expected', [
+    (['image.fits'], ['image.fits']),
+    (['image.fits', 'image.fits', 'image.fits'], ['image.fits', 'image_1.fits', 'image_2.fits']),
+    (['image.fits', 'image.fits', 'image_1.fits'], ['image.fits', 'image_2.fits', 'image_1.fits']),
+    (['first.fits', 'second.fit', 'third.fts'], ['first.fits', 'second.fit', 'third.fts'])
+])
+def test_batch(tmp_path, references, basenames, expected):
     """Solve ordered files, including singleton and external glob collections."""
 
     source = tmp_path / 'input'
     output = tmp_path / 'output'
-    names = [f'{index}/image.fits' for index in range(count)]
+    count = len(basenames)
+    names = [f'{index}/{name}' for index, name in enumerate(basenames)]
 
     if references:
         names = [str(tmp_path / 'dataset' / name) for name in names]
@@ -427,7 +433,8 @@ def test_batch(tmp_path, references, count):
 
     pf.check_path(output, function.Astrometry.DESCRIPTOR.outputs['images'])
 
-    assert [path.name for path in _products(output)] == ['image.fits'] * count
+    assert [path.name for path in _products(output)] == expected
+    assert all(path.parent == output / 'files' for path in _products(output))
     assert [path.read_bytes() for path in _products(output)] == [str(i).encode() for i in range(count)]
     assert all(path.read_bytes() == b'original' for path in _products(source))
 
