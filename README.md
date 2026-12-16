@@ -23,12 +23,13 @@ of confidentiality or deletion; use the local backend for sensitive images.
 ## Nyx Pipeline installation
 
 This repository follows the repository manifest and executable PF contract of
-Nyx Pipeline **0.2.51**, using the public **nyx-pipeline-pf 0.1.7** SDK.
-No SDK patch is required. If the SDK is installed from a local checkout, configure
+Nyx Pipeline **0.2.77**, using the public **nyx-pipeline-pf 0.2.0** SDK.
+No SDK patch is required. Reinstall this PF with the new SDK and republish
+workflows using the new installation; existing environments are immutable. If the SDK is installed from a local checkout, configure
 `sdk_path` to the matching SDK source as usual.
 Python 3.12 or later is required.
 
-1. Publish the contents of this repository to GitHub and create a `v1.5.2` tag.
+1. Publish the contents of this repository to GitHub and create a `v1.6.0` tag.
 2. Register the Git repository in Nyx Pipeline using its HTTPS URL and tag
    (or a pinned commit), then install the revision.
 3. Add the `Astrometry.net` PF to a graph, bind one or more input images, select a backend
@@ -40,7 +41,7 @@ is supplied dynamically through `--describe` rather than duplicated in JSON.
 
 ### Server sandbox and credentials
 
-Nyx Pipeline 0.2.51 declares network access statically per PF. Because this PF
+Nyx Pipeline 0.2.77 declares network access statically per PF. Because this PF
 supports both backends, its descriptor contains `network: true`. On that server
 version, `allow_network: true` must be authorized in the server configuration
 for **both** modes; local mode itself performs no HTTP requests. Do not enable
@@ -51,11 +52,11 @@ Web mode reads the API key exclusively from the `ASTROMETRY_API_KEY`
 environment variable. Local mode does not require a key. The key is neither
 an input slot nor a PF parameter.
 
-In Nyx Lab, open the workflow **Settings** and add an entry in
-**Environment variables** with name `ASTROMETRY_API_KEY` and the Nova API key
-as its value. Save and Publish the workflow. All PFs inherit the workflow
-variables; a node can override a value if needed. No secret file, input slot,
-or server-side shell configuration is required.
+In Nyx Lab, add `ASTROMETRY_API_KEY` in **Configuration → Pipeline → Global
+environment variables**, or in the workflow **Environment variables**. Persist
+the global configuration or save and publish the workflow as appropriate.
+Node-specific values override workflow values, which override global defaults.
+No secret file, input slot, or server-side shell configuration is required.
 
 The corresponding workflow-level graph fragment is:
 
@@ -69,9 +70,9 @@ The corresponding workflow-level graph fragment is:
 
 Nyx Pipeline injects these bindings into the child process environment, including
 when sandboxed. The PF reads the value via `context.environment.get('ASTROMETRY_API_KEY')`.
-SDK 0.1.7 exposes a read-only snapshot of the effective process environment.
+SDK 0.2.0 exposes a read-only snapshot of the effective process environment.
 Values are masked in
-the editor but are not encrypted by Nyx Pipeline 0.2.51: MQTT, SQLite, run
+the editor but are not encrypted by Nyx Pipeline 0.2.77: MQTT, SQLite, run
 manifests and full workflow exports may contain the plaintext key. Protect the
 broker and server storage and do not share unredacted exports.
 
@@ -97,13 +98,15 @@ installed on the actual worker host, not the client workstation.
 
 A Nyx `files` slot represents an ordered collection of one or more files. A
 single image is a collection with one member; no second slot or mode switch
-is needed. File Glob outputs can be connected directly. A scalar `file` port
-is not interchangeable with a `files` port in Nyx Pipeline 0.2.51.
+is needed. File Glob outputs can be connected directly. The SDK 0.2.0 supports only `Files` slots; scalar `file` and `directory`
+contracts are no longer supported. Inputs are resolved through `context.files()`.
+Both local collections and trusted File Glob reference manifests are supported.
 The output contains exactly one solved image per input, in the same order.
-Images are stored directly in `files/`. Original basenames are retained whenever
-possible; duplicate names receive numeric suffixes (`image_1.fits`, etc.), without
-colliding with existing input basenames. The result is a schema-version-1
-collection with `manifest.json`.
+Images are stored directly in the SDK-assigned output directory, alongside
+`manifest.json`. Original basenames are retained whenever possible; the SDK
+resolves collisions (including case-insensitive collisions) with numeric suffixes
+starting at `_2`. After every image succeeds, `context.publish()` writes the
+ordered schema-version-1 manifest without copying the solved images again.
 
 Each member must contain an ordinary two-dimensional image HDU. By default the
 primary image is preferred, then a unique SCI extension, then the only suitable
@@ -166,8 +169,8 @@ Progress is reported over the entire collection.
 
 - `in_place = false` (default): publish the solved FITS collection to the SDK-assigned
   output directory; the inputs remain unchanged. The output must be a new directory.
-  If any image fails, the temporary collection is removed and no partial collection
-  is published.
+  If any image fails, the new output directory is removed and no partial collection
+  is published. The server independently validates and commits the staged output.
 - `in_place = true`: standalone only. Bind both `inputs.images` and `outputs.images`
   to the same local collection directory (schema version 1). Each image is solved
   and validated in a private directory before being atomically replaced. Failed
@@ -175,7 +178,7 @@ Progress is reported over the entire collection.
   images are not rolled back if a later image fails. Reference collections and
   shared hard links are rejected in this mode. The replacement preserves the original HDUs and updates the selected WCS.
 
-Nyx Pipeline 0.2.51 assigns a separate staging output to each task and treats
+Nyx Pipeline 0.2.77 assigns a separate staging output to each task and treats
 inputs as immutable, including when sandboxing is disabled. Managed runs reject
 `in_place = true` before processing. Supporting true in-place updates in managed
 runs would require a change to the server's artifact and execution contract.
@@ -278,7 +281,7 @@ collections, duplicate basenames, and failure handling. FITS/WCS tests use synth
 a real star field is solved successfully. Neither a Nova API key nor local
 astrometric index files are needed for these tests. A GitHub Actions workflow is
 provided. If the SDK is not available on the configured package index, set the
-repository variable `NYX_SDK_SOURCE` to an installable SDK 0.1.7 package URL
+repository variable `NYX_SDK_SOURCE` to an installable SDK 0.2.0 package URL
 (or a `git+https` source URL including the SDK subdirectory and pinned revision).
 
 ## GitHub publishing
@@ -288,10 +291,10 @@ git init
 git add .
 git commit -m "Initial Astrometry.net processing function"
 git branch -M main
-git tag v1.5.2
+git tag v1.6.0
 git remote add origin https://github.com/YOUR-ACCOUNT/nyx-pf-astrometry.git
 git push -u origin main
-git push origin v1.5.2
+git push origin v1.6.0
 ```
 
 ## References

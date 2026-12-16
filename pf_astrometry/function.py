@@ -10,6 +10,7 @@ import tempfile
 ########################################################################################################################
 
 import nyx_pipeline_pf as pf
+import nyx_pipeline_pf.nyx_slot as slot
 
 import pf_astrometry.local as local
 import pf_astrometry.web as web
@@ -23,7 +24,7 @@ class Astrometry(pf.ProcessingFunction):
     DESCRIPTOR = pf.Descriptor(
         id = 'astrometry',
         name = 'Astrometry.net',
-        version = '1.5.2',
+        version = '1.6.0',
         category = 'Astrometry',
         description = 'Determine the celestial WCS of one or more FITS images using Astrometry.net.',
         keywords = ['astrometry', 'plate solving', 'FITS', 'WCS'],
@@ -32,7 +33,6 @@ class Astrometry(pf.ProcessingFunction):
         resources = pf.Resources(threads = 1, mem_mb = 2048),
         inputs = {
             'images': pf.Slot(
-                type = 'files',
                 label = 'Input images',
                 description = 'One or more FITS files containing a two-dimensional image.',
                 min_items = 1,
@@ -41,7 +41,6 @@ class Astrometry(pf.ProcessingFunction):
         },
         outputs = {
             'images': pf.Slot(
-                type = 'files',
                 label = 'Solved images',
                 description = 'Solved FITS images in the original order.',
                 min_items = 1,
@@ -173,7 +172,7 @@ class Astrometry(pf.ProcessingFunction):
         source = context.inputs['images'].resolve()
         output = context.outputs['images'].resolve()
         parameters = context.parameters
-        images = [path.resolve() for path in context.collection('images')]
+        images = [path.resolve() for path in context.files('images')]
 
         _check_parameters(parameters)
 
@@ -226,44 +225,28 @@ class Astrometry(pf.ProcessingFunction):
 
         else:
 
-            with tempfile.TemporaryDirectory(prefix = '.astrometry-', dir = output.parent) as directory:
+            names = slot.filenames(images)
+            products = []
 
-                staging = pathlib.Path(directory) / 'collection'
-                payload = staging / 'files'
-                payload.mkdir(parents = True)
+            output.mkdir()
 
-                products = []
-                reserved = {image.name for image in images}
-                used = set()
+            try:
 
-                for index, image in enumerate(images):
+                for index, (image, name) in enumerate(zip(images, names)):
 
-                    name = image.name
-                    suffix = 1
-
-                    if name in used:
-
-                        name = f'{image.stem}_{suffix}{image.suffix}'
-
-                        while name in reserved or name in used:
-
-                            suffix += 1
-                            name = f'{image.stem}_{suffix}{image.suffix}'
-
-                    used.add(name)
-
-                    destination = payload / name
+                    destination = output / name
 
                     _solve_image(image, destination, api_key, context, index, count)
 
-                    products.append(destination.relative_to(staging).as_posix())
+                    products.append(destination)
 
-                (staging / 'manifest.json').write_text(
-                    json.dumps(dict(schema_version = 1, files = products), indent = 4) + '\n',
-                    encoding = 'utf-8'
-                )
+                context.publish('images', products)
 
-                os.replace(staging, output)
+            except BaseException:
+
+                shutil.rmtree(output)
+
+                raise
 
         context.progress(100.0, f'{count} solved FITS image(s) written')
 

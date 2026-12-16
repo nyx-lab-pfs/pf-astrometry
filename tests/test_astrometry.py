@@ -387,8 +387,9 @@ def test_failed_in_place(tmp_path):
 @pytest.mark.parametrize('references', [False, True])
 @pytest.mark.parametrize('basenames, expected', [
     (['image.fits'], ['image.fits']),
-    (['image.fits', 'image.fits', 'image.fits'], ['image.fits', 'image_1.fits', 'image_2.fits']),
-    (['image.fits', 'image.fits', 'image_1.fits'], ['image.fits', 'image_2.fits', 'image_1.fits']),
+    (['image.fits', 'image.fits', 'image.fits'], ['image.fits', 'image_2.fits', 'image_3.fits']),
+    (['image.fits', 'image.fits', 'image_2.fits'], ['image.fits', 'image_3.fits', 'image_2.fits']),
+    (['image.fits', 'IMAGE.FITS'], ['image.fits', 'IMAGE_2.FITS']),
     (['first.fits', 'second.fit', 'third.fts'], ['first.fits', 'second.fit', 'third.fts'])
 ])
 def test_batch(tmp_path, references, basenames, expected):
@@ -434,9 +435,72 @@ def test_batch(tmp_path, references, basenames, expected):
     pf.check_path(output, function.Astrometry.DESCRIPTOR.outputs['images'])
 
     assert [path.name for path in _products(output)] == expected
-    assert all(path.parent == output / 'files' for path in _products(output))
+    assert all(path.parent == output for path in _products(output))
     assert [path.read_bytes() for path in _products(output)] == [str(i).encode() for i in range(count)]
     assert all(path.read_bytes() == b'original' for path in _products(source))
+
+########################################################################################################################
+
+def test_repeated_references(tmp_path):
+    """Preserve repeated Merge inputs and publish without copying products again."""
+
+    source = tmp_path / 'input'
+    output = tmp_path / 'output'
+    image = tmp_path / 'dataset' / 'image.fits'
+
+    _collection(source, [str(image), str(image)], references = True)
+
+    context = pf.Context({
+        'schema_version': 1,
+        'inputs': {'images': str(source)},
+        'outputs': {'images': str(output)},
+        'parameters': {},
+        'reference_inputs': ['images']
+    }, function.Astrometry.DESCRIPTOR, tmp_path, logging.getLogger(__name__), 1)
+
+    def solve(source, destination, api_key, context, index, count):
+        """Simulate a validated product without reading astronomical data."""
+
+        destination.write_bytes(str(index).encode())
+
+    with mock.patch.object(function, '_solve_image', side_effect = solve) as solver, \
+         mock.patch.object(context, 'publish', wraps = context.publish) as publish, \
+         mock.patch.object(shutil, 'copy2', side_effect = AssertionError('Unexpected output copy')):
+
+        function.Astrometry().process(context)
+
+    assert solver.call_count == 2
+    publish.assert_called_once()
+    assert _products(output) == [output / 'image.fits', output / 'image_2.fits']
+    assert [path.read_bytes() for path in _products(output)] == [b'0', b'1']
+    assert image.read_bytes() == b'original'
+    pf.check_path(output, function.Astrometry.DESCRIPTOR.outputs['images'])
+
+########################################################################################################################
+
+def test_publish_failure(tmp_path):
+    """Remove a failed output directory even when solving itself succeeds."""
+
+    source = tmp_path / 'input'
+    output = tmp_path / 'output'
+    _collection(source, ['image.fits'])
+
+    context = pf.Context({
+        'schema_version': 1,
+        'inputs': {'images': str(source)},
+        'outputs': {'images': str(output)},
+        'parameters': {}
+    }, function.Astrometry.DESCRIPTOR, tmp_path, logging.getLogger(__name__), 1)
+
+    with mock.patch.object(function, '_solve_image', side_effect = lambda source, destination, *args:
+                           destination.write_bytes(b'solved')), \
+         mock.patch.object(context, 'publish', side_effect = OSError('Manifest write failed')):
+
+        with pytest.raises(OSError, match = 'Manifest write failed'):
+            function.Astrometry().process(context)
+
+    assert not output.exists()
+    assert (source / 'image.fits').read_bytes() == b'original'
 
 ########################################################################################################################
 
