@@ -28,7 +28,7 @@ No SDK patch is required. If the SDK is installed from a local checkout, configu
 `sdk_path` to the matching SDK source as usual.
 Python 3.12 or later is required.
 
-1. Publish the contents of this repository to GitHub and create a `v1.5.1` tag.
+1. Publish the contents of this repository to GitHub and create a `v1.5.2` tag.
 2. Register the Git repository in Nyx Pipeline using its HTTPS URL and tag
    (or a pinned commit), then install the revision.
 3. Add the `Astrometry.net` PF to a graph, bind one or more input images, select a backend
@@ -122,22 +122,22 @@ independent astrometric accuracy test.
 
 ## Parameters
 
-| Parameter | Default | Description |
-| --- | --- | --- |
-| `in_place` | `false` | Replace input only in standalone mode; see below |
-| `image_hdu` | `-1` | Image HDU index; -1 selects automatically |
-| `index_directory` | `""` | Optional local index directory |
-| `backend` | `local` | `local` or `web` |
-| `server_url` | `https://nova.astrometry.net` | Base URL for the web backend |
-| `scale_min` | `null` | Lower pixel scale bound, arcsec/pixel |
-| `scale_max` | `null` | Upper pixel scale bound, arcsec/pixel |
-| `center_ra` | `null` | Approximate field center RA, degrees |
-| `center_dec` | `null` | Approximate field center Dec, degrees |
-| `center_ra_keyword` | `""` | Optional FITS keyword for approximate RA, degrees |
-| `center_dec_keyword` | `""` | Optional FITS keyword for approximate Dec, degrees |
-| `radius` | `5.0` | Search radius, degrees, when a center is supplied |
-| `downsample` | `1` | Source extraction downsampling factor (1–16) |
-| `timeout` | `600` | Solver timeout per image in seconds (10–7200) |
+| Parameter | Label | Default | Description |
+| --- | --- | --- | --- |
+| `in_place` | In-place processing | `false` | Replace input only in standalone mode; see below |
+| `image_hdu` | Image HDU index | `-1` | Image HDU index; -1 selects automatically |
+| `index_directory` | Local index directory | `""` | Optional local index directory |
+| `backend` | Solver backend | `local` | `local` or `web` |
+| `server_url` | Nova server URL | `https://nova.astrometry.net` | Base URL for the web backend |
+| `scale_min` | Minimum pixel scale | `null` | Lower pixel scale bound, arcsec/pixel |
+| `scale_max` | Maximum pixel scale | `null` | Upper pixel scale bound, arcsec/pixel |
+| `center_ra` | Center RA | `null` | Approximate field center RA, degrees |
+| `center_dec` | Center DEC | `null` | Approximate field center Dec, degrees |
+| `center_ra_keyword` | Center RA keyword | `""` | Optional FITS keyword for approximate RA, degrees |
+| `center_dec_keyword` | Center DEC keyword | `""` | Optional FITS keyword for approximate Dec, degrees |
+| `radius` | Search radius | `5.0` | Search radius, degrees, when a center is supplied |
+| `downsample` | Downsampling factor | `1` | Source extraction downsampling factor (1–16) |
+| `timeout` | Timeout per image | `600` | Solver timeout per image in seconds (10–7200) |
 
 Both scale bounds must be set together, with the lower bound strictly below the
 upper bound. RA and Dec must also be set together. Leave hints unset for a blind
@@ -288,10 +288,10 @@ git init
 git add .
 git commit -m "Initial Astrometry.net processing function"
 git branch -M main
-git tag v1.5.1
+git tag v1.5.2
 git remote add origin https://github.com/YOUR-ACCOUNT/nyx-pf-astrometry.git
 git push -u origin main
-git push origin v1.5.1
+git push origin v1.5.2
 ```
 
 ## References

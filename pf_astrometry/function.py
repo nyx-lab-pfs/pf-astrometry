@@ -23,7 +23,7 @@ class Astrometry(pf.ProcessingFunction):
     DESCRIPTOR = pf.Descriptor(
         id = 'astrometry',
         name = 'Astrometry.net',
-        version = '1.5.1',
+        version = '1.5.2',
         category = 'Astrometry',
         description = 'Determine the celestial WCS of one or more FITS images using Astrometry.net.',
         keywords = ['astrometry', 'plate solving', 'FITS', 'WCS'],
@@ -51,13 +51,13 @@ class Astrometry(pf.ProcessingFunction):
         parameters = {
             'in_place': pf.Parameter(
                 type = 'bool',
-                label = 'In place',
+                label = 'In-place processing',
                 description = 'Replace each original FITS after validation (standalone only).',
                 default = False
             ),
             'image_hdu': pf.Parameter(
                 type = 'int',
-                label = 'Image HDU',
+                label = 'Image HDU index',
                 description = 'Image HDU index; -1 selects automatically.',
                 default = -1,
                 min = -1,
@@ -65,13 +65,13 @@ class Astrometry(pf.ProcessingFunction):
             ),
             'index_directory': pf.Parameter(
                 type = 'string',
-                label = 'Index directory',
+                label = 'Local index directory',
                 description = 'Local index directory; leave empty to use the system configuration.',
                 default = ''
             ),
             'backend': pf.Parameter(
                 type = 'enum',
-                label = 'Backend',
+                label = 'Solver backend',
                 choices = ['local', 'web'],
                 default = 'local'
             ),
@@ -83,7 +83,7 @@ class Astrometry(pf.ProcessingFunction):
             ),
             'scale_min': pf.Parameter(
                 type = 'float',
-                label = 'Pixel scale min',
+                label = 'Minimum pixel scale',
                 unit = 'arcsec/pixel',
                 description = 'Lower pixel scale bound; leave both bounds empty for a blind scale search.',
                 default = None,
@@ -92,7 +92,7 @@ class Astrometry(pf.ProcessingFunction):
             ),
             'scale_max': pf.Parameter(
                 type = 'float',
-                label = 'Pixel scale max',
+                label = 'Maximum pixel scale',
                 unit = 'arcsec/pixel',
                 description = 'Upper pixel scale bound; leave both bounds empty for a blind scale search.',
                 default = None,
@@ -101,7 +101,7 @@ class Astrometry(pf.ProcessingFunction):
             ),
             'center_ra': pf.Parameter(
                 type = 'float',
-                label = 'Approximate right ascension',
+                label = 'Center RA',
                 unit = 'deg',
                 required = False,
                 min = 0.0,
@@ -109,7 +109,7 @@ class Astrometry(pf.ProcessingFunction):
             ),
             'center_dec': pf.Parameter(
                 type = 'float',
-                label = 'Approximate declination',
+                label = 'Center DEC',
                 unit = 'deg',
                 required = False,
                 min = -90.0,
@@ -117,14 +117,14 @@ class Astrometry(pf.ProcessingFunction):
             ),
             'center_ra_keyword': pf.Parameter(
                 type = 'string',
-                label = 'RA header keyword',
+                label = 'Center RA keyword',
                 description = 'Optional FITS keyword containing approximate RA in degrees.',
                 default = '',
                 required = False
             ),
             'center_dec_keyword': pf.Parameter(
                 type = 'string',
-                label = 'Dec header keyword',
+                label = 'Center DEC keyword',
                 description = 'Optional FITS keyword containing approximate Dec in degrees.',
                 default = '',
                 required = False
