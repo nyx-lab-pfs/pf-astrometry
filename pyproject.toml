@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nyx-pf-astrometry"
-version = "1.6.0"
+version = "1.6.1"
 description = "Astrometry.net plate solving for Nyx Pipeline"
 readme = "README.md"
 requires-python = ">=3.12"
 license = {text = "MIT"}
 authors = [{name = "Jérôme Odier"}]
 dependencies = [
-    "nyx-pipeline-pf>=0.2.0,<0.3",
+    "nyx-pipeline-pf==0.2.0",
     "astropy>=6.1,<8",
     "numpy>=1.26,<3",
     "requests>=2.32,<3",

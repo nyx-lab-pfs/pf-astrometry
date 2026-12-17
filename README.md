@@ -23,13 +23,15 @@ of confidentiality or deletion; use the local backend for sensitive images.
 ## Nyx Pipeline installation
 
 This repository follows the repository manifest and executable PF contract of
-Nyx Pipeline **0.2.77**, using the public **nyx-pipeline-pf 0.2.0** SDK.
-No SDK patch is required. Reinstall this PF with the new SDK and republish
-workflows using the new installation; existing environments are immutable. If the SDK is installed from a local checkout, configure
+Nyx Pipeline **1.0.0**, using the public **nyx-pipeline-pf 0.2.0** SDK.
+The SDK and JSON schemas are unchanged from Nyx Pipeline 0.2.77.
+The dependency is pinned to 0.2.0, matching the server. No SDK patch is required.
+Install the new PF revision and republish workflows to select it; existing
+installations are immutable. If the SDK is installed from a local checkout, configure
 `sdk_path` to the matching SDK source as usual.
 Python 3.12 or later is required.
 
-1. Publish the contents of this repository to GitHub and create a `v1.6.0` tag.
+1. Publish the contents of this repository to GitHub and create a `v1.6.1` tag.
 2. Register the Git repository in Nyx Pipeline using its HTTPS URL and tag
    (or a pinned commit), then install the revision.
 3. Add the `Astrometry.net` PF to a graph, bind one or more input images, select a backend
@@ -41,7 +43,7 @@ is supplied dynamically through `--describe` rather than duplicated in JSON.
 
 ### Server sandbox and credentials
 
-Nyx Pipeline 0.2.77 declares network access statically per PF. Because this PF
+Nyx Pipeline 1.0.0 declares network access statically per PF. Because this PF
 supports both backends, its descriptor contains `network: true`. On that server
 version, `allow_network: true` must be authorized in the server configuration
 for **both** modes; local mode itself performs no HTTP requests. Do not enable
@@ -72,7 +74,7 @@ Nyx Pipeline injects these bindings into the child process environment, includin
 when sandboxed. The PF reads the value via `context.environment.get('ASTROMETRY_API_KEY')`.
 SDK 0.2.0 exposes a read-only snapshot of the effective process environment.
 Values are masked in
-the editor but are not encrypted by Nyx Pipeline 0.2.77: MQTT, SQLite, run
+the editor but are not encrypted by Nyx Pipeline 1.0.0: MQTT, SQLite, run
 manifests and full workflow exports may contain the plaintext key. Protect the
 broker and server storage and do not share unredacted exports.
 
@@ -178,7 +180,7 @@ Progress is reported over the entire collection.
   images are not rolled back if a later image fails. Reference collections and
   shared hard links are rejected in this mode. The replacement preserves the original HDUs and updates the selected WCS.
 
-Nyx Pipeline 0.2.77 assigns a separate staging output to each task and treats
+Nyx Pipeline 1.0.0 assigns a separate staging output to each task and treats
 inputs as immutable, including when sandboxing is disabled. Managed runs reject
 `in_place = true` before processing. Supporting true in-place updates in managed
 runs would require a change to the server's artifact and execution contract.
@@ -291,10 +293,10 @@ git init
 git add .
 git commit -m "Initial Astrometry.net processing function"
 git branch -M main
-git tag v1.6.0
+git tag v1.6.1
 git remote add origin https://github.com/YOUR-ACCOUNT/nyx-pf-astrometry.git
 git push -u origin main
-git push origin v1.6.0
+git push origin v1.6.1
 ```
 
 ## References
